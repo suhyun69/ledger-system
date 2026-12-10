@@ -1,0 +1,56 @@
+spring:
+  cloud:
+    consul:
+      host: ${CONSUL_HOST:localhost}
+      port: ${CONSUL_PORT:8500}
+      discovery:
+        health-check-path: /actuator/health
+        health-check-interval: 10s
+        instance-id: ${spring.application.name}:${random.value}
+        prefer-ip-address: true
+        health-check-critical-timeout: 1m
+    stream:
+      kafka:
+        binder:
+          brokers: ${KAFKA_BROKERS:localhost:9094}
+  kafka:
+    bootstrap-servers: ${KAFKA_BROKERS:localhost:9094}
+    listener:
+      observation-enabled: true   # Bus 이벤트 수신도 트레이스
+    template:
+      observation-enabled: true
+  reactor:
+    context-propagation: auto     # gateway(WebFlux)에서 traceId 를 MDC 로 전달
+
+jwt:
+  secret: ${JWT_SECRET}           # 기본값 없음. dev 는 application-dev.yml 에서 기본값 제공
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus
+  otlp:
+    metrics:
+      export:
+        enabled: false                # 메트릭은 Prometheus 가 /actuator/prometheus 를 scrape
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true    # p95/p99, exemplar 용 히스토그램
+  tracing:
+    sampling:
+      probability: 0.1
+  opentelemetry:
+    resource-attributes:
+      deployment.environment: ${SPRING_PROFILES_ACTIVE:dev}
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+    logging:
+      export:
+        otlp:
+          endpoint: ${OTLP_ENDPOINT:http://localhost:4318}/v1/logs

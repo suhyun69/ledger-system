@@ -1,0 +1,59 @@
+server:
+  port: 8080
+
+spring:
+  cloud:
+    consul:
+      discovery:
+        query-passing: true      # 헬스 체크 통과 인스턴스로만 라우팅
+    gateway:
+      server:
+        webflux:
+          metrics:
+            enabled: true          # spring_cloud_gateway_requests_seconds (라우트별 요청 수·지연, Grafana gateway 대시보드)
+          httpclient:
+            connect-timeout: 1000
+            response-timeout: 5s
+          default-filters:
+            - AuthenticationFilter
+            - name: Retry
+              args:
+                retries: 3
+                statuses: [BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TIMEOUT]
+                series: []
+                methods: [GET]   # 멱등 메서드만 재시도
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 500ms
+                  factor: 2
+                  basedOnPreviousValue: true
+          routes:
+            - id: member-service-route
+              uri: lb://member-service
+              predicates:
+                - Path=/api/v1/members/**, /api/v1/admin/members/**
+            - id: member-api-docs-route
+              uri: lb://member-service
+              predicates:
+                - Path=/member/v3/api-docs
+              filters:
+                - RewritePath=/member/v3/api-docs, /v3/api-docs
+              metadata:
+                response-timeout: 10000
+                connect-timeout: 2000
+
+security:
+  public-paths:
+    - /api/v1/members/join
+    - /api/v1/members/login
+    - /*/v3/api-docs
+  required-roles:
+    - path: /api/v1/admin/**
+      role: ADMIN
+
+springdoc:
+  swagger-ui:
+    urls:
+      - name: member
+        url: /member/v3/api-docs
+    urls-primary-name: member

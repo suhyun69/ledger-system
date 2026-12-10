@@ -1,0 +1,15 @@
+jwt:
+  secret: ${JWT_SECRET:local-dev-secret-key-for-kotlin-msa-must-be-at-least-256-bits}
+
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus, refresh, busrefresh
+
+logging:
+  level:
+    com.example: DEBUG
