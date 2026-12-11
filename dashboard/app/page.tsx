@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { KanbanBoard } from "@/components/KanbanBoard";
 import { BoardSkeleton, ErrorPanel } from "@/components/BoardStates";
+import { TrialBalanceButton } from "@/components/TrialBalance";
 import { getBoardData, GatewayError } from "@/lib/gateway";
 
 export default function Page() {
@@ -15,6 +16,7 @@ export default function Page() {
           <h1 className="mt-3 font-display text-4xl leading-none tracking-tight md:text-6xl">LEDGER BOARD</h1>
           <p className="mt-2 font-semibold">회원 · 주문 · 주문 이력 · 원장을 한눈에. 칸 이름 옆 + 로 데이터를 추가하세요.</p>
         </div>
+        <TrialBalanceButton />
       </header>
 
       <Suspense fallback={<BoardSkeleton />}>

@@ -8,12 +8,15 @@ export function Modal({
   onClose,
   title,
   color,
+  wide = false,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   color: string;
+  /** 표가 넓은 모달 (시산표) */
+  wide?: boolean;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -38,7 +41,7 @@ export function Modal({
         if (e.target === e.currentTarget) onClose(); // 배경 클릭
       }}
       aria-labelledby={titleId}
-      className="m-auto w-[min(92vw,460px)] border-[3px] border-nb-ink bg-nb-paper p-0 text-nb-ink shadow-nb-lg"
+      className={`m-auto ${wide ? "w-[min(96vw,860px)]" : "w-[min(92vw,460px)]"} border-[3px] border-nb-ink bg-nb-paper p-0 text-nb-ink shadow-nb-lg`}
     >
       <div className={`flex items-center justify-between border-b-[3px] border-nb-ink px-4 py-3 ${color}`}>
         <h2 id={titleId} className="font-display text-xl">

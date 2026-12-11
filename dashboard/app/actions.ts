@@ -1,9 +1,9 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { changeOrderStatus, createOrder, GatewayError, getAccountLedger, joinMember } from "@/lib/gateway";
+import { changeOrderStatus, createOrder, GatewayError, getAccountLedger, getAccounts, joinMember } from "@/lib/gateway";
 import { STATUS_LABEL } from "@/lib/order-rules";
-import type { AccountLedger, ActionState, OrderStatus } from "@/lib/types";
+import type { AccountLedger, ActionState, LedgerAccount, OrderStatus } from "@/lib/types";
 
 // 로컬 개발용 대시보드. 인증은 없고, 구매자/판매자 규칙은 order-api 가 판단한다. 여기서는 입력만 확인한다.
 
@@ -87,3 +87,14 @@ export async function loadAccountLedger(
 }
 
 const ACCOUNT_ENTRIES_SIZE = 50;
+
+/** 시산표: 모든 계정의 전기된 잔액과 조회 시각 */
+export async function loadTrialBalance(): Promise<
+  { ok: true; accounts: LedgerAccount[]; at: string } | { ok: false; message: string }
+> {
+  try {
+    return { ok: true, accounts: await getAccounts(), at: new Date().toISOString() };
+  } catch (e) {
+    return { ok: false, message: errorMessage(e) };
+  }
+}

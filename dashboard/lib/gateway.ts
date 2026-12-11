@@ -58,6 +58,11 @@ export async function getBoardData(): Promise<BoardData> {
   return { members, orders, histories, ledger };
 }
 
+/** 모든 계정의 잔액 (ledger_balances). 시산표의 근거 */
+export function getAccounts() {
+  return call<LedgerAccount[]>("/api/v1/ledger/accounts");
+}
+
 /** 계정과 잔액, 계정별 원장(최신 분개부터 size 건) */
 export async function getAccountLedger(accountId: number, size: number): Promise<AccountLedger> {
   const [account, entries] = await Promise.all([
