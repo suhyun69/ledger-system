@@ -1,0 +1,213 @@
+package com.example.order
+
+import com.example.order.common.web.MEMBER_ID_HEADER
+import com.example.order.support.MemberServiceStub
+import com.example.order.support.MemberServiceStub.Companion.json
+import com.example.order.support.MemberServiceStubConfig
+import com.example.order.support.TestcontainersConfig
+import com.example.order.support.resetMemberCircuit
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Import
+import org.springframework.http.MediaType
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.get
+import org.springframework.test.web.servlet.post
+import tools.jackson.databind.json.JsonMapper
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfig::class, MemberServiceStubConfig::class)
+class OrderApiIntegrationTest(
+    private val mockMvc: MockMvc,
+    private val jsonMapper: JsonMapper,
+    private val stub: MemberServiceStub,
+    private val circuitBreakerRegistry: CircuitBreakerRegistry,
+    private val jdbcTemplate: JdbcTemplate,
+) : FunSpec({
+
+    val buyer = 1001L
+    val seller = 2001L
+    val stranger = 3001L
+
+    fun create(buyerId: Long = buyer, sellerId: Long = seller, totalAmount: Long = 10_000) =
+        mockMvc.post("/api/v1/orders") {
+            header(MEMBER_ID_HEADER, buyerId)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"sellerId":$sellerId,"payMethod":"CARD","totalAmount":$totalAmount}"""
+        }
+
+    fun createdOrderNo(buyerId: Long = buyer, sellerId: Long = seller): Long =
+        jsonMapper.readTree(create(buyerId, sellerId).andReturn().response.contentAsString)["orderNo"].asLong()
+
+    fun change(orderNo: Long, memberId: Long, status: String, reason: String? = null) =
+        mockMvc.post("/api/v1/orders/$orderNo/status") {
+            header(MEMBER_ID_HEADER, memberId)
+            contentType = MediaType.APPLICATION_JSON
+            content = if (reason == null) """{"status":"$status"}""" else """{"status":"$status","reason":"$reason"}"""
+        }
+
+    fun countRows(table: String, column: String, value: Long) =
+        jdbcTemplate.queryForObject("SELECT count(*) FROM $table WHERE $column = ?", Long::class.java, value)
+
+    beforeTest {
+        stub.reset()
+        stub.memberExists(seller)
+        stub.memberExists(buyer)
+        circuitBreakerRegistry.resetMemberCircuit()
+    }
+
+    test("10,000원 주문 → amount 9,000 / fee 1,000 저장, 조회 totalAmount 10,000") {
+        val body = create().andExpect {
+            status { isCreated() }
+            jsonPath("$.orderNo") { exists() }
+            jsonPath("$.totalAmount") { value(10_000) }
+            jsonPath("$.amount") { value(9_000) }
+            jsonPath("$.fee") { value(1_000) }
+        }.andReturn().response.contentAsString
+        val orderNo = jsonMapper.readTree(body)["orderNo"].asLong()
+
+        jdbcTemplate.queryForMap("SELECT amount, fee FROM orders WHERE no = ?", orderNo).let {
+            (it["amount"] as Number).toLong() shouldBe 9_000
+            (it["fee"] as Number).toLong() shouldBe 1_000
+        }
+
+        mockMvc.get("/api/v1/orders/$orderNo") { header(MEMBER_ID_HEADER, seller) }.andExpect {
+            status { isOk() }
+            jsonPath("$.buyerId") { value(buyer) }
+            jsonPath("$.sellerId") { value(seller) }
+            jsonPath("$.amount") { value(9_000) }
+            jsonPath("$.fee") { value(1_000) }
+            jsonPath("$.totalAmount") { value(10_000) }
+            jsonPath("$.status") { value("CREATED") }
+        }
+    }
+
+    test("생성 → 결제 → 준비 → 배송 → 배송완료 → 구매확정, 이력 6건") {
+        val orderNo = createdOrderNo()
+
+        change(orderNo, buyer, "PAID", "카드 결제").andExpect {
+            status { isOk() }
+            jsonPath("$.status") { value("PAID") }
+        }
+        change(orderNo, seller, "PREPARING").andExpect { status { isOk() } }
+        change(orderNo, seller, "SHIPPING").andExpect { status { isOk() } }
+        change(orderNo, seller, "DELIVERED").andExpect { status { isOk() } }
+        change(orderNo, buyer, "CONFIRMED").andExpect { status { isOk() } }
+
+        mockMvc.get("/api/v1/orders/$orderNo/histories") { header(MEMBER_ID_HEADER, buyer) }.andExpect {
+            status { isOk() }
+            jsonPath("$.length()") { value(6) }
+            jsonPath("$[0].fromStatus") { value(null) }
+            jsonPath("$[0].toStatus") { value("CREATED") }
+            jsonPath("$[0].changedBy") { value(buyer) }
+            jsonPath("$[1].fromStatus") { value("CREATED") }
+            jsonPath("$[1].toStatus") { value("PAID") }
+            jsonPath("$[1].reason") { value("카드 결제") }
+            jsonPath("$[2].changedBy") { value(seller) }
+            jsonPath("$[5].toStatus") { value("CONFIRMED") }
+        }
+    }
+
+    test("권한과 전이 규칙: 판매자가 결제 403, 되돌리기 409, 제3자 403") {
+        val orderNo = createdOrderNo()
+
+        change(orderNo, seller, "PAID").andExpect { status { isForbidden() } }
+        change(orderNo, stranger, "PAID").andExpect { status { isForbidden() } }
+        change(orderNo, buyer, "PAID").andExpect { status { isOk() } }
+        change(orderNo, buyer, "CREATED").andExpect {
+            status { isConflict() }
+            jsonPath("$.status") { value(409) }
+        }
+        countRows("order_histories", "order_no", orderNo) shouldBe 2
+    }
+
+    test("제3자는 주문·이력을 조회할 수 없다 (403), 없는 주문은 404") {
+        val orderNo = createdOrderNo()
+        mockMvc.get("/api/v1/orders/$orderNo") { header(MEMBER_ID_HEADER, stranger) }.andExpect { status { isForbidden() } }
+        mockMvc.get("/api/v1/orders/$orderNo/histories") { header(MEMBER_ID_HEADER, stranger) }.andExpect { status { isForbidden() } }
+        mockMvc.get("/api/v1/orders/${Long.MAX_VALUE}") { header(MEMBER_ID_HEADER, buyer) }.andExpect { status { isNotFound() } }
+    }
+
+    test("없는 판매자는 400 이고 두 테이블 모두 행이 없다") {
+        val buyerId = 1002L
+        create(buyerId = buyerId, sellerId = 9_999).andExpect {
+            status { isBadRequest() }
+            jsonPath("$.message") { value("판매자를 찾을 수 없습니다. (id=9999)") }
+        }
+        countRows("orders", "buyer_id", buyerId) shouldBe 0
+        countRows("order_histories", "changed_by", buyerId) shouldBe 0
+    }
+
+    test("자기 자신에게 주문하면 400") {
+        create(buyerId = seller, sellerId = seller).andExpect { status { isBadRequest() } }
+    }
+
+    test("member-service 장애로 서킷이 열리면 생성은 503 이고 두 테이블 모두 행이 없다. 조회·상태 변경은 정상") {
+        val orderNo = createdOrderNo()
+        val buyerId = 1003L
+        stub.respond(seller, json(503, "{}"))
+
+        repeat(3) { create(buyerId = buyerId).andExpect { status { isServiceUnavailable() } } }
+        circuitBreakerRegistry.circuitBreaker("member-service").state.name shouldBe "OPEN"
+
+        countRows("orders", "buyer_id", buyerId) shouldBe 0
+        countRows("order_histories", "changed_by", buyerId) shouldBe 0
+
+        mockMvc.get("/api/v1/orders/$orderNo") { header(MEMBER_ID_HEADER, buyer) }.andExpect { status { isOk() } }
+        change(orderNo, buyer, "CANCELLED").andExpect { status { isOk() } }
+    }
+
+    test("입력 검증: totalAmount 0, 필드 누락, 잘못된 enum 은 400 / X-Member-Id 없으면 401") {
+        create(totalAmount = 0).andExpect { status { isBadRequest() } }
+        mockMvc.post("/api/v1/orders") {
+            header(MEMBER_ID_HEADER, buyer)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"sellerId":$seller}"""
+        }.andExpect { status { isBadRequest() } }
+        mockMvc.post("/api/v1/orders") {
+            header(MEMBER_ID_HEADER, buyer)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"sellerId":$seller,"payMethod":"BITCOIN","totalAmount":1000}"""
+        }.andExpect { status { isBadRequest() } }
+        mockMvc.post("/api/v1/orders") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"sellerId":$seller,"payMethod":"CARD","totalAmount":1000}"""
+        }.andExpect { status { isUnauthorized() } }
+    }
+
+    test("내 주문 목록: as=BUYER / as=SELLER, 관리자 목록 status 필터와 size 제한") {
+        val buyerId = 1004L
+        val orderNo = createdOrderNo(buyerId = buyerId)
+
+        mockMvc.get("/api/v1/orders") { header(MEMBER_ID_HEADER, buyerId) }.andExpect {
+            status { isOk() }
+            jsonPath("$.totalElements") { value(1) }
+            jsonPath("$.content[0].no") { value(orderNo) }
+        }
+        mockMvc.get("/api/v1/orders?as=SELLER") { header(MEMBER_ID_HEADER, buyerId) }.andExpect {
+            jsonPath("$.totalElements") { value(0) }
+        }
+        mockMvc.get("/api/v1/orders?as=SELLER&size=500") { header(MEMBER_ID_HEADER, seller) }.andExpect {
+            jsonPath("$.size") { value(100) }
+        }
+        mockMvc.get("/api/v1/admin/orders?status=CREATED") .andExpect {
+            status { isOk() }
+            jsonPath("$.content[0].status") { value("CREATED") }
+        }
+    }
+
+    test("/v3/api-docs: Order API, bearerAuth, totalAmount 요청 필드") {
+        mockMvc.get("/v3/api-docs").andExpect {
+            status { isOk() }
+            jsonPath("$.info.title") { value("Order API") }
+            jsonPath("$.servers[0].url") { value("/") }
+            jsonPath("$.components.securitySchemes.bearerAuth.scheme") { value("bearer") }
+            jsonPath("$.components.schemas.CreateOrderRequest.properties.totalAmount") { exists() }
+        }
+    }
+})

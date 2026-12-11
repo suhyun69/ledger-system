@@ -1,0 +1,72 @@
+# 테스트 전용 설정. Config Server·Consul·Bus 를 끄고 config-repo/order-service.yml 과 같은 구조의 값을 둔다.
+# DataSource 는 Testcontainers(@ServiceConnection), member-service 주소는 MemberServiceStub 이 등록한다.
+# 재시도 간격·타임아웃·서킷 크기는 테스트가 빨리 끝나도록 줄였다.
+spring:
+  application:
+    name: order-service
+  cloud:
+    config:
+      enabled: false
+    consul:
+      enabled: false
+    bus:
+      enabled: false
+    openfeign:
+      circuitbreaker:
+        enabled: true
+      client:
+        config:
+          member-service:
+            connect-timeout: 300
+            read-timeout: 300
+    circuitbreaker:
+      resilience4j:
+        disable-time-limiter: true
+        disable-thread-pool: true
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+mybatis:
+  mapper-locations: classpath:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+member-client:
+  retry:
+    period: 10ms
+    max-period: 20ms
+    max-attempts: 3
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      member-service:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 4
+        minimum-number-of-calls: 2
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 1s
+        permitted-number-of-calls-in-half-open-state: 1
+        automatic-transition-from-open-to-half-open-enabled: true
+        ignore-exceptions:
+          - com.example.order.client.member.MemberNotFoundException
+
+management:
+  health:
+    circuitbreakers:
+      enabled: false
+  tracing:
+    export:
+      enabled: false
+  logging:
+    export:
+      enabled: false
+  otlp:
+    metrics:
+      export:
+        enabled: false

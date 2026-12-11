@@ -41,6 +41,19 @@ spring:
               metadata:
                 response-timeout: 10000
                 connect-timeout: 2000
+            - id: order-service-route
+              uri: lb://order-service
+              predicates:
+                - Path=/api/v1/orders/**, /api/v1/admin/orders/**
+            - id: order-api-docs-route
+              uri: lb://order-service
+              predicates:
+                - Path=/order/v3/api-docs
+              filters:
+                - RewritePath=/order/v3/api-docs, /v3/api-docs
+              metadata:
+                response-timeout: 10000
+                connect-timeout: 2000
 
 security:
   public-paths:
@@ -56,4 +69,6 @@ springdoc:
     urls:
       - name: member
         url: /member/v3/api-docs
+      - name: order
+        url: /order/v3/api-docs
     urls-primary-name: member

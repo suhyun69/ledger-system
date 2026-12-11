@@ -62,6 +62,22 @@ services:
       timeout: 3s
       retries: 30
 
+  order-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: order
+      POSTGRES_USER: order
+      POSTGRES_PASSWORD: order
+    ports:
+      - "5434:5432"
+    volumes:
+      - order-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "order", "-d", "order"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
   # ───────────────────────────── 애플리케이션 ─────────────────────────────
   config-service:
     build: ./config-service
@@ -114,6 +130,34 @@ services:
       <<: *spring-healthcheck
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
 
+  order-api:
+    build: ./order-api
+    depends_on:
+      order-db:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+      config-service:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      member-api:
+        condition: service_healthy   # 주문 생성 시 판매자 확인(Feign)
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      CONFIG_SERVER_URI: http://config-service:8888
+      DB_URL: jdbc:postgresql://order-db:5432/order
+      DB_USERNAME: order
+      DB_PASSWORD: order
+      CONSUL_HOST: consul
+      KAFKA_BROKERS: kafka:9092
+      OTLP_ENDPOINT: http://otel-collector:4318
+    ports:
+      - "8082:8080"   # 로컬 디버깅용. 운영에서는 외부 노출 금지 (X-Member-Id 를 신뢰하기 때문)
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+
   gateway:
     build: ./gateway
     depends_on:
@@ -124,6 +168,8 @@ services:
       kafka:
         condition: service_healthy
       member-api:
+        condition: service_started
+      order-api:
         condition: service_started
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
@@ -208,6 +254,7 @@ services:
 
 volumes:
   member-db-data:
+  order-db-data:
   tempo-data:
   loki-data:
   prometheus-data:

@@ -1,7 +1,7 @@
 COMPOSE := docker compose
 OBS     := $(COMPOSE) --profile observability
 
-.PHONY: up up-obs down clean logs ps db refresh wait
+.PHONY: up up-obs down clean logs ps db db-order refresh wait
 
 ## 기본 프로파일 기동 후 헬스 체크 대기
 up:
@@ -30,6 +30,9 @@ ps:
 db:
 	$(COMPOSE) exec member-db psql -U member -d member
 
+db-order:
+	$(COMPOSE) exec order-db psql -U order -d order
+
 ## make refresh            → 전체 서비스 갱신
 ## make refresh s=member-service → 해당 서비스만
 refresh:
@@ -49,13 +52,20 @@ define wait_up
 	echo ' FAILED'; echo "확인: make logs s=$(1)"; exit 1
 endef
 
+# ── Consul passing 대기: $(1)=Consul 서비스명, $(2)=compose 서비스명 ──
+define wait_passing
+	@printf 'waiting for %-15s' "consul $(1)"; \
+	for i in $$(seq 1 60); do \
+		if curl -fs 'http://localhost:8500/v1/health/service/$(1)?passing=true' | grep -q '"ServiceName"'; then echo ' OK'; exit 0; fi; \
+		printf '.'; sleep 2; \
+	done; \
+	echo ' FAILED'; echo "확인: make logs s=$(2)"; exit 1
+endef
+
 wait:
 	$(call wait_up,config-service,http://localhost:8888/actuator/health)
 	$(call wait_up,member-api,http://localhost:8081/actuator/health)
+	$(call wait_up,order-api,http://localhost:8082/actuator/health)
 	$(call wait_up,gateway,http://localhost:8080/actuator/health)
-	@printf 'waiting for %-15s' "consul passing"; \
-	for i in $$(seq 1 60); do \
-		if curl -fs 'http://localhost:8500/v1/health/service/member-service?passing=true' | grep -q '"ServiceName"'; then echo ' OK'; exit 0; fi; \
-		printf '.'; sleep 2; \
-	done; \
-	echo ' FAILED'; echo "확인: make logs s=member-api"; exit 1
+	$(call wait_passing,member-service,member-api)
+	$(call wait_passing,order-service,order-api)

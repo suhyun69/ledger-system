@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.order.query.mapper.OrderQueryMapper">
+
+    <!-- _long = 원시 long (MyBatis 별칭 "long" 은 java.lang.Long). Kotlin non-null Long 은 원시 long 으로 컴파일된다. -->
+    <resultMap id="orderView" type="com.example.order.query.dto.OrderView">
+        <constructor>
+            <idArg column="no" javaType="_long" name="no"/>
+            <arg column="buyer_id" javaType="_long" name="buyerId"/>
+            <arg column="seller_id" javaType="_long" name="sellerId"/>
+            <arg column="pay_method" javaType="com.example.order.command.domain.PayMethod" name="payMethod"/>
+            <arg column="amount" javaType="_long" name="amount"/>
+            <arg column="fee" javaType="_long" name="fee"/>
+            <arg column="total_amount" javaType="_long" name="totalAmount"/>
+            <arg column="status" javaType="com.example.order.command.domain.OrderStatus" name="status"/>
+            <arg column="created_at" javaType="java.time.LocalDateTime" name="createdAt"/>
+            <arg column="updated_at" javaType="java.time.LocalDateTime" name="updatedAt"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="orderHistoryView" type="com.example.order.query.dto.OrderHistoryView">
+        <constructor>
+            <idArg column="id" javaType="_long" name="id"/>
+            <arg column="from_status" javaType="com.example.order.command.domain.OrderStatus" name="fromStatus"/>
+            <arg column="to_status" javaType="com.example.order.command.domain.OrderStatus" name="toStatus"/>
+            <arg column="changed_by" javaType="_long" name="changedBy"/>
+            <arg column="reason" javaType="string" name="reason"/>
+            <arg column="created_at" javaType="java.time.LocalDateTime" name="createdAt"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="orderColumns">
+        no, buyer_id, seller_id, pay_method, amount, fee, amount + fee AS total_amount, status, created_at, updated_at
+    </sql>
+
+    <select id="findByNo" resultMap="orderView">
+        SELECT <include refid="orderColumns"/>
+        FROM orders
+        WHERE no = #{no}
+    </select>
+
+    <select id="findByBuyer" resultMap="orderView">
+        SELECT <include refid="orderColumns"/>
+        FROM orders
+        WHERE buyer_id = #{buyerId}
+        ORDER BY no DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countByBuyer" resultType="long">
+        SELECT count(*) FROM orders WHERE buyer_id = #{buyerId}
+    </select>
+
+    <select id="findBySeller" resultMap="orderView">
+        SELECT <include refid="orderColumns"/>
+        FROM orders
+        WHERE seller_id = #{sellerId}
+        ORDER BY no DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countBySeller" resultType="long">
+        SELECT count(*) FROM orders WHERE seller_id = #{sellerId}
+    </select>
+
+    <select id="findAll" resultMap="orderView">
+        SELECT <include refid="orderColumns"/>
+        FROM orders
+        <where>
+            <if test="status != null">status = #{status}</if>
+        </where>
+        ORDER BY no DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT count(*) FROM orders
+        <where>
+            <if test="status != null">status = #{status}</if>
+        </where>
+    </select>
+
+    <select id="findHistories" resultMap="orderHistoryView">
+        SELECT id, from_status, to_status, changed_by, reason, created_at
+        FROM order_histories
+        WHERE order_no = #{orderNo}
+        ORDER BY id
+    </select>
+</mapper>
