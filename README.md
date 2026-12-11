@@ -7,7 +7,7 @@
 Client ──→ gateway:8080 ──(라우팅만, 인증 없음)──┬─ lb://member-service ─→ member-api ──→ member-db
                 │                                ├─ lb://order-service ──→ order-api ───→ order-db
                 │                                │                            ├─ (판매자 확인: Feign + 재시도 + 서킷브레이커) → member-api
-                │                                │                            └─ (결제완료·구매확정 원장 기록: Feign, 커밋 뒤)    → ledger-api
+                │                                │                            └─ (결제완료·결제취소·구매확정 원장 기록: Feign, 커밋 뒤) → ledger-api
                 │                                └─ lb://ledger-service ─→ ledger-api ──→ ledger-db
                 └──── config-service:8888 (config-repo/) ← 모든 서비스가 설정을 받음
                          └─ Kafka(springCloudBus) 로 설정 갱신 방송
@@ -106,8 +106,8 @@ make up
 | GET | `/api/v1/orders/{orderNo}/histories` | 주문 당사자 | 주문 변경 이력 |
 | GET | `/api/v1/admin/orders?status=PAID` | - | 주문 목록 |
 | GET | `/api/v1/admin/orders/histories` | - | 전체 주문 변경 이력 (최신순) |
-| POST | `/api/v1/ledger/transactions` | - | 원장 기록 `{"eventType","eventId","referenceId","effectiveAt","amount","fee"?,"sellerId"?}` → 처음 `201`, 같은 이벤트 `200` |
-| PUT | `/api/v1/ledger/accounts/members/{memberId}` | - | 회원 계정(판매자 예치금) 생성 → 처음 `201`, 이미 있으면 `200` |
+| POST | `/api/v1/ledger/transactions` | - | 원장 기록 `{"eventType","eventId","referenceId","effectiveAt","amount","fee"?,"sellerId"?,"buyerId"?}` → 처음 `201`, 같은 이벤트 `200` |
+| PUT | `/api/v1/ledger/accounts/members/{memberId}` | - | 회원 계정(회원 예치금) 생성 → 처음 `201`, 이미 있으면 `200` |
 | GET | `/api/v1/ledger/accounts/members/{memberId}` | - | 회원 계정과 잔액 (없으면 `404`) |
 | GET | `/api/v1/ledger/transactions?referenceId=order:1` | - | 원장 거래 목록 (분개 포함, 최신순) |
 | GET | `/api/v1/ledger/transactions/{transactionId}` | - | 원장 거래 단건 |
@@ -145,10 +145,13 @@ curl -s 'localhost:8080/api/v1/admin/members?page=0&size=20'
     차변 계정은 카드 `1111 카드 매출채권`, 계좌이체 `1120 계좌이체 미수금`, 휴대폰 `1130 휴대폰 결제 미수금` 입니다.
   - 계정 `1100 보통예금`, `1140 선불충전금 관리 자산` 도 있지만 아직 쓰는 이벤트는 없습니다.
 - 위 결제수단의 주문이 구매확정(`CONFIRMED`)되면 `PURCHASE_CONFIRMED` 를 기록합니다 (`event_id=order_history:{구매확정 이력 id}`).
-  - 분개: `2100 주문결제보관금` 차변 결제 총액 / 판매자의 `판매자 예치금` 대변 총액 - 수수료 / `4100 판매수수료 수익` 대변 수수료
+  - 분개: `2100 주문결제보관금` 차변 결제 총액 / 판매자의 `회원 예치금` 대변 총액 - 수수료 / `4100 판매수수료 수익` 대변 수수료
   - 포인트 주문은 결제완료 분개가 없으므로 구매확정 분개도 남기지 않습니다.
-- 회원이 가입하면 member-api 가 ledger-api 에 회원 계정(판매자 예치금, 부채)을 만듭니다. `account_code` 는 10000 부터 순번이고 `owner_type=MEMBER`, `owner_id=회원 id` 로 잇습니다.
-  가입 때 실패했거나 기능 추가 전 회원이면 구매확정 때 ledger-api 가 만듭니다. 계정 생성이 실패해도 가입은 `201` 입니다.
+- 위 결제수단의 주문을 결제 후 취소(`PAID`·`PREPARING` → `CANCELLED`)하면 결제수단별 취소 이벤트를 기록합니다. 결제 전(`CREATED`) 취소는 기록하지 않습니다.
+  - 카드 `CREDIT_CARD_PAYMENT_CANCELLED`, 휴대폰 `MOBILE_PAYMENT_CANCELLED`: 결제완료의 역분개 (`2100` 차변 / `1111`·`1130` 대변)
+  - 계좌이체 `BANK_TRANSFER_PAYMENT_CANCELLED`: `2100` 차변 / 구매자의 `회원 예치금` 대변 (돌려줄 돈, 환불 미지급금). 요청에 `buyerId` 가 필요합니다.
+- 회원이 가입하면 member-api 가 ledger-api 에 회원 계정(회원 예치금, 부채)을 만듭니다. 판매 대금(구매확정)과 환불(계좌이체 취소)을 한 계정에 쌓습니다. `account_code` 는 10000 부터 순번이고 `owner_type=MEMBER`, `owner_id=회원 id` 로 잇습니다.
+  가입 때 실패했거나 기능 추가 전 회원이면 구매확정·계좌이체 취소 때 ledger-api 가 만듭니다. 계정 생성이 실패해도 가입은 `201` 입니다.
 - `(event_type, event_id)` 가 유니크라 같은 이벤트를 다시 보내도 한 번만 기록됩니다(재시도·재전송 안전).
 - ledger-api 장애여도 주문 상태 변경은 성공(`200`)합니다. 실패는 order-api 의 WARN 로그(`ledger post failed`)와 `order_ledger_post_total{result="failure"}` 로 남으니, 로그의 값으로 같은 요청을 다시 보내면 됩니다.
 

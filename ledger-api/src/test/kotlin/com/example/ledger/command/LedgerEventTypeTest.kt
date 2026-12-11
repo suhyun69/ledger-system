@@ -30,7 +30,28 @@ class LedgerEventTypeTest : FunSpec({
         )
     }
 
-    test("구매확정: 2100 차변 총액 / 판매자 예치금 대변 총액-수수료, 4100 대변 수수료") {
+    test("카드·휴대폰 결제 후 취소: 결제완료의 역분개 (2100 차변 / 1111·1130 대변)") {
+        LedgerEventType.CREDIT_CARD_PAYMENT_CANCELLED.postings(PostingInput(10_000)) shouldBe listOf(
+            Posting(AccountRef.System("2100"), Direction.DEBIT, 10_000),
+            Posting(AccountRef.System("1111"), Direction.CREDIT, 10_000),
+        )
+        LedgerEventType.MOBILE_PAYMENT_CANCELLED.postings(PostingInput(3_000)) shouldBe listOf(
+            Posting(AccountRef.System("2100"), Direction.DEBIT, 3_000),
+            Posting(AccountRef.System("1130"), Direction.CREDIT, 3_000),
+        )
+    }
+
+    test("계좌이체 결제 후 취소: 2100 차변 / 구매자 회원 예치금 대변, buyerId 필수") {
+        val type = LedgerEventType.BANK_TRANSFER_PAYMENT_CANCELLED
+        type.postings(PostingInput(7_000, buyerId = 5)) shouldBe listOf(
+            Posting(AccountRef.System("2100"), Direction.DEBIT, 7_000),
+            Posting(AccountRef.Member(5), Direction.CREDIT, 7_000),
+        )
+        type.validate(PostingInput(7_000)).shouldNotBeNull()
+        type.validate(PostingInput(7_000, buyerId = 5)).shouldBeNull()
+    }
+
+    test("구매확정: 2100 차변 총액 / 회원 예치금 대변 총액-수수료, 4100 대변 수수료") {
         LedgerEventType.PURCHASE_CONFIRMED.postings(PostingInput(10_000, fee = 1_000, sellerId = 3)) shouldBe listOf(
             Posting(AccountRef.System("2100"), Direction.DEBIT, 10_000),
             Posting(AccountRef.Member(3), Direction.CREDIT, 9_000),
@@ -52,7 +73,7 @@ class LedgerEventTypeTest : FunSpec({
     }
 
     test("모든 이벤트의 분개는 차변 합 = 대변 합") {
-        val input = PostingInput(12_345, fee = 1_234, sellerId = 1)
+        val input = PostingInput(12_345, fee = 1_234, sellerId = 1, buyerId = 2)
         LedgerEventType.entries.forEach { type ->
             val postings = type.postings(input)
             postings.filter { it.direction == Direction.DEBIT }.sumOf { it.amount } shouldBe

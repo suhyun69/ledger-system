@@ -30,6 +30,8 @@ data class LedgerTransactionRequest(
     val amount: Long,
     /** 판매수수료 (구매확정) */
     val fee: Long? = null,
-    /** 판매자 회원 id (구매확정, 판매자 예치금 계정) */
+    /** 판매자 회원 id (구매확정, 회원 예치금 계정) */
     val sellerId: Long? = null,
+    /** 구매자 회원 id (계좌이체 결제 후 취소, 회원 예치금 계정) */
+    val buyerId: Long? = null,
 )

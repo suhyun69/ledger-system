@@ -23,7 +23,7 @@ class MemberAccountController(
 
     @Operation(
         summary = "회원 계정 생성",
-        description = "회원의 판매자 예치금 계정(부채, account_code 10000 부터 순번)을 만든다. 처음이면 201, 이미 있으면 200 으로 기존 계정",
+        description = "회원의 회원 예치금 계정(부채, account_code 10000 부터 순번)을 만든다. 처음이면 201, 이미 있으면 200 으로 기존 계정",
     )
     @PutMapping
     fun ensure(@PathVariable memberId: Long): ResponseEntity<AccountBalanceView> {

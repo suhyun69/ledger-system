@@ -5,7 +5,7 @@ import com.example.order.command.domain.PayMethod
 import java.time.LocalDateTime
 
 /**
- * 원장에 기록할 수 있는 주문 상태 변경 (결제완료 PAID, 구매확정 CONFIRMED).
+ * 원장에 기록할 수 있는 주문 상태 변경 ([isLedgerTransition]: 결제완료, 구매확정, 결제 후 취소).
  * 해당 이력 INSERT 와 같은 트랜잭션에서 발행하고, 커밋 뒤 [LedgerPostingListener] 가 받는다.
  */
 data class OrderLedgerEvent(
@@ -14,6 +14,7 @@ data class OrderLedgerEvent(
     val status: OrderStatus,
     val payMethod: PayMethod,
     val sellerId: Long,
+    val buyerId: Long,
     /** 결제 총액 = amount + fee */
     val totalAmount: Long,
     val fee: Long,
@@ -21,6 +22,14 @@ data class OrderLedgerEvent(
     val occurredAt: LocalDateTime,
 ) {
     companion object {
-        val LEDGER_STATUSES = setOf(OrderStatus.PAID, OrderStatus.CONFIRMED)
+        /** 결제가 끝났고 아직 구매확정 전이라 취소하면 결제를 되돌려야 하는 상태 */
+        private val PAID_BEFORE_SHIPPING = setOf(OrderStatus.PAID, OrderStatus.PREPARING)
+
+        /** 결제완료(→ PAID), 구매확정(→ CONFIRMED), 결제 후 취소(PAID·PREPARING → CANCELLED). 결제 전 취소는 원장에 남길 게 없다. */
+        fun isLedgerTransition(from: OrderStatus, to: OrderStatus): Boolean = when (to) {
+            OrderStatus.PAID, OrderStatus.CONFIRMED -> true
+            OrderStatus.CANCELLED -> from in PAID_BEFORE_SHIPPING
+            else -> false
+        }
     }
 }

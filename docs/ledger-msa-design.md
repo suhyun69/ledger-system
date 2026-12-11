@@ -42,7 +42,7 @@ member-api, order-api 와 같은 구조다 (Spring MVC, CQRS: 쓰기 JPA / 읽�
 ```
 POST /api/v1/members/join ─→ member-api [트랜잭션] member INSERT, MemberJoinedEvent 발행
   [커밋 뒤, 같은 스레드] LedgerAccountListener → PUT lb://ledger-service/api/v1/ledger/accounts/members/{memberId}
-  ledger-api: 판매자 예치금 계정 (LIABILITY, normal_balance CREDIT, account_code 10000 부터 순번, owner_type=MEMBER, owner_id=회원 id)
+  ledger-api: 회원 예치금 계정 (LIABILITY, normal_balance CREDIT, account_code 10000 부터 순번, owner_type=MEMBER, owner_id=회원 id)
 ```
 
 - 회원당 하나 (`UNIQUE (owner_type, owner_id)`). 이미 있으면 `200` 으로 기존 계정을 돌려주므로 재시도·재전송이 안전하다.
@@ -56,18 +56,34 @@ order-api 가 CONFIRMED 이력 커밋 뒤 `PURCHASE_CONFIRMED` 를 보낸다: `e
 
 ```
 2100 주문결제보관금          DEBIT   30,000   (결제완료 때 쌓인 금액을 뺀다)
-10001 판매자 예치금(회원 #6) CREDIT  27,000   (총액 - 수수료)
+10001 회원 예치금(회원 #6) CREDIT  27,000   (총액 - 수수료)
 4100 판매수수료 수익         CREDIT   3,000   (수수료. 0원이면 이 줄은 생략)
 ```
 
 - `sellerId`, `fee` 가 없거나 `fee` 가 0 미만·총액 이상이면 `400`.
 - 결제완료 분개가 있는 결제수단(카드·계좌이체·휴대폰)만 보낸다. 없는 결제수단에 구매확정 분개를 남기면 주문결제보관금이 음수가 된다.
 
-## 2. 스키마 (`V1__create_ledger.sql`, `V2__member_accounts_and_purchase_confirm.sql`, `V3__payment_method_accounts.sql`)
+## 1-4. 흐름: 결제 후 취소 (카드·계좌이체·휴대폰 주문)
+
+order-api 가 `PAID`·`PREPARING` → `CANCELLED` 이력 커밋 뒤 결제수단별 취소 이벤트를 보낸다: `event_id=order_history:{취소 이력 id}`, `amount=totalAmount`, `buyerId`.
+결제 전(`CREATED` → `CANCELLED`) 취소는 결제완료 분개가 없으니 보내지 않는다.
+
+| 결제수단 | event_type | 차변 | 대변 |
+|---|---|---|---|
+| CARD | `CREDIT_CARD_PAYMENT_CANCELLED` | `2100 주문결제보관금` | `1111 카드 매출채권` |
+| MOBILE | `MOBILE_PAYMENT_CANCELLED` | `2100 주문결제보관금` | `1130 휴대폰 결제 미수금` |
+| BANK_TRANSFER | `BANK_TRANSFER_PAYMENT_CANCELLED` | `2100 주문결제보관금` | 구매자 `회원 예치금` |
+
+- 카드·휴대폰은 승인 취소라 받을 돈(미수금)이 없어진다: 결제완료의 역분개.
+- 계좌이체는 이미 이체된 돈이라 미수금을 줄이지 않고, 구매자에게 돌려줄 돈(환불 미지급금)을 구매자의 회원 예치금으로 잡는다. `buyerId` 가 없으면 `400`.
+  구매자 계정이 없으면 판매자 계정처럼 분개 전에 만든다. 회원 예치금은 판매 대금과 환불을 함께 쌓는 회원당 하나의 부채 계정이다.
+
+## 2. 스키마 (`V1__create_ledger.sql` ~ `V4__member_deposit_rename.sql`)
 
 - V2: `ledger_accounts.owner_type`, `owner_id` 추가 (둘 다 있거나 둘 다 없음, 쌍으로 유니크), 시퀀스 `member_account_code_seq START 10000`,
   2100 이름을 `주문결제보관금` 으로, `4100 판매수수료 수익 (REVENUE, CREDIT)` 추가.
 - V3: 자산 계정 `1100 보통예금`, `1120 계좌이체 미수금`, `1130 휴대폰 결제 미수금`, `1140 선불충전금 관리 자산` (모두 ASSET, DEBIT). 1100·1140 은 아직 쓰는 이벤트가 없다.
+- V4: 회원 계정 이름을 `판매자 예치금 (회원 #N)` 에서 `회원 예치금 (회원 #N)` 으로 (판매 대금과 환불을 함께 쌓는다).
 
 - `ledger_accounts`: 계정과목. `account_code` 유니크, `account_type`(ASSET/LIABILITY/REVENUE/EXPENSE/EQUITY), `normal_balance`(DEBIT/CREDIT), `currency`(기본 KRW).
   마이그레이션에서 `1111 카드 매출채권(ASSET, DEBIT)`, `2100 주문결제보관금(LIABILITY, CREDIT)` 을 넣는다. 분개 규칙은 `account_code` 로 계정을 찾는다.

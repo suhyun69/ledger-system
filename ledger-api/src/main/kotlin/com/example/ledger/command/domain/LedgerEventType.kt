@@ -1,6 +1,6 @@
 package com.example.ledger.command.domain
 
-/** 분개가 쓰는 계정: 시스템 계정(코드) 또는 회원 계정(판매자 예치금). */
+/** 분개가 쓰는 계정: 시스템 계정(코드) 또는 회원 계정(회원 예치금: 판매 대금, 환불). */
 sealed interface AccountRef {
     data class System(val code: String) : AccountRef
     data class Member(val memberId: Long) : AccountRef
@@ -16,6 +16,7 @@ data class PostingInput(
     /** 판매수수료 */
     val fee: Long? = null,
     val sellerId: Long? = null,
+    val buyerId: Long? = null,
 )
 
 /**
@@ -41,9 +42,35 @@ enum class LedgerEventType {
         override fun postings(input: PostingInput) = paymentCompleted(MOBILE_RECEIVABLE, input.amount)
     },
 
+    /** 카드 결제 후 취소 (승인 취소): 결제완료의 역분개. 주문결제보관금(2100) 차변 / 카드 매출채권(1111) 대변 */
+    CREDIT_CARD_PAYMENT_CANCELLED {
+        override fun validate(input: PostingInput): String? = null
+        override fun postings(input: PostingInput) = paymentReversed(CARD_RECEIVABLE, input.amount)
+    },
+
+    /** 휴대폰 결제 후 취소: 결제완료의 역분개. 주문결제보관금(2100) 차변 / 휴대폰 결제 미수금(1130) 대변 */
+    MOBILE_PAYMENT_CANCELLED {
+        override fun validate(input: PostingInput): String? = null
+        override fun postings(input: PostingInput) = paymentReversed(MOBILE_RECEIVABLE, input.amount)
+    },
+
+    /**
+     * 계좌이체 결제 후 취소: 이체된 돈은 되돌릴 수 없으니 구매자에게 돌려줄 돈(환불 미지급금)으로 잡는다.
+     * 주문결제보관금(2100) 차변 / 회원 예치금(구매자 회원 계정) 대변, 결제 총액
+     */
+    BANK_TRANSFER_PAYMENT_CANCELLED {
+        override fun validate(input: PostingInput): String? =
+            if (input.buyerId == null) "buyerId 가 필요합니다." else null
+
+        override fun postings(input: PostingInput) = listOf(
+            Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.DEBIT, input.amount),
+            Posting(AccountRef.Member(input.buyerId!!), Direction.CREDIT, input.amount),
+        )
+    },
+
     /**
      * 구매확정: 주문결제보관금(2100) 차변 결제 총액 /
-     * 판매자 예치금(판매자 회원 계정) 대변 총액 - 수수료, 판매수수료 수익(4100) 대변 수수료 (0원이면 생략)
+     * 회원 예치금(판매자 회원 계정) 대변 총액 - 수수료, 판매수수료 수익(4100) 대변 수수료 (0원이면 생략)
      */
     PURCHASE_CONFIRMED {
         override fun validate(input: PostingInput): String? = when {
@@ -79,6 +106,12 @@ enum class LedgerEventType {
         private fun paymentCompleted(receivable: String, amount: Long) = listOf(
             Posting(AccountRef.System(receivable), Direction.DEBIT, amount),
             Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.CREDIT, amount),
+        )
+
+        /** 결제 취소 역분개: 주문결제보관금 차변 / 결제수단별 미수금 대변, 결제 총액 */
+        private fun paymentReversed(receivable: String, amount: Long) = listOf(
+            Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.DEBIT, amount),
+            Posting(AccountRef.System(receivable), Direction.CREDIT, amount),
         )
 
         fun from(value: String): LedgerEventType? = entries.firstOrNull { it.name == value }

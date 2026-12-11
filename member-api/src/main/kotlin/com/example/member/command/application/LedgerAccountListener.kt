@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.event.TransactionalEventListener
 
 /**
- * 가입이 커밋되면 ledger-api 에 회원 계정(판매자 예치금) 생성을 요청한다.
+ * 가입이 커밋되면 ledger-api 에 회원 계정(회원 예치금) 생성을 요청한다.
  *
  * - 커밋 뒤(AFTER_COMMIT)에 같은 스레드에서 동기로 호출한다. 롤백된 가입은 계정을 만들지 않는다.
  * - 실패해도 가입은 이미 커밋되어 성공으로 응답한다. 실패는 로그와 `member.ledger.account{result=failure}` 로 남긴다.

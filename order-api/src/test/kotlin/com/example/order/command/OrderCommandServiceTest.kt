@@ -130,6 +130,7 @@ class OrderCommandServiceTest : FunSpec({
                         status = OrderStatus.PAID,
                         payMethod = PayMethod.CARD,
                         sellerId = 2,
+                        buyerId = 1,
                         totalAmount = 10_000,
                         fee = 1_000,
                         occurredAt = LocalDateTime.of(2026, 12, 11, 10, 0),
@@ -149,12 +150,32 @@ class OrderCommandServiceTest : FunSpec({
             service.changeStatus(10, memberId = 1, to = OrderStatus.CONFIRMED, reason = null)
             verify(exactly = 1) {
                 eventPublisher.publishEvent(
-                    OrderLedgerEvent(10, 77, OrderStatus.CONFIRMED, PayMethod.CARD, 2, 10_000, 1_000, LocalDateTime.of(2026, 12, 12, 9, 0)),
+                    OrderLedgerEvent(10, 77, OrderStatus.CONFIRMED, PayMethod.CARD, 2, 1, 10_000, 1_000, LocalDateTime.of(2026, 12, 12, 9, 0)),
                 )
             }
         }
 
-        test("결제완료·구매확정이 아닌 상태 변경은 원장 이벤트를 발행하지 않는다") {
+        test("결제 후 취소(PREPARING → CANCELLED)는 원장 이벤트를 발행하고, 결제 전 취소는 발행하지 않는다") {
+            every { orderRepository.findById(10) } returns Optional.of(order(status = OrderStatus.PREPARING))
+            every { historyRepository.save(any()) } answers {
+                firstArg<OrderHistory>().also {
+                    ReflectionTestUtils.setField(it, "id", 88L)
+                    ReflectionTestUtils.setField(it, "createdAt", LocalDateTime.of(2026, 12, 12, 9, 0))
+                }
+            }
+            service.changeStatus(10, memberId = 1, to = OrderStatus.CANCELLED, reason = null)
+            verify(exactly = 1) {
+                eventPublisher.publishEvent(
+                    OrderLedgerEvent(10, 88, OrderStatus.CANCELLED, PayMethod.CARD, 2, 1, 10_000, 1_000, LocalDateTime.of(2026, 12, 12, 9, 0)),
+                )
+            }
+
+            every { orderRepository.findById(11) } returns Optional.of(order(no = 11, status = OrderStatus.CREATED))
+            service.changeStatus(11, memberId = 1, to = OrderStatus.CANCELLED, reason = null)
+            verify(exactly = 1) { eventPublisher.publishEvent(any<Any>()) }
+        }
+
+        test("결제완료·구매확정·결제 후 취소가 아닌 상태 변경은 원장 이벤트를 발행하지 않는다") {
             every { orderRepository.findById(10) } returns Optional.of(order(status = OrderStatus.PAID))
             every { historyRepository.save(any()) } answers { firstArg() }
             service.changeStatus(10, memberId = 2, to = OrderStatus.PREPARING, reason = null)

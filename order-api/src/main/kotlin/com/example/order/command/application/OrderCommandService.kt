@@ -68,8 +68,8 @@ class OrderCommandService(
         val history = orderHistoryRepository.save(
             OrderHistory(orderNo = orderNo, fromStatus = from, toStatus = to, changedBy = memberId, reason = reason),
         )
-        if (to in OrderLedgerEvent.LEDGER_STATUSES) {
-            // 커밋 뒤 LedgerPostingListener 가 받는다 (신용카드면 원장 기록)
+        if (OrderLedgerEvent.isLedgerTransition(from, to)) {
+            // 커밋 뒤 LedgerPostingListener 가 받는다 (원장 대상 결제수단이면 기록)
             eventPublisher.publishEvent(
                 OrderLedgerEvent(
                     orderNo = orderNo,
@@ -77,6 +77,7 @@ class OrderCommandService(
                     status = to,
                     payMethod = order.payMethod,
                     sellerId = order.sellerId,
+                    buyerId = order.buyerId,
                     totalAmount = order.totalAmount,
                     fee = order.fee,
                     occurredAt = history.createdAt!!,

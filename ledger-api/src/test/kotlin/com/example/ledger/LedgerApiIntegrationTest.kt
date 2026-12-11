@@ -143,7 +143,7 @@ class LedgerApiIntegrationTest(
     }
 
     context("회원 계정") {
-        test("처음 PUT 은 201 로 판매자 예치금 계정(부채, 코드 10000 이상)을 만들고, 다시 PUT 하면 200 으로 같은 계정") {
+        test("처음 PUT 은 201 로 회원 예치금 계정(부채, 코드 10000 이상)을 만들고, 다시 PUT 하면 200 으로 같은 계정") {
             val memberId = seq.incrementAndGet()
             val first = jsonMapper.readTree(
                 mockMvc.put("/api/v1/ledger/accounts/members/$memberId").andExpect {
@@ -183,7 +183,7 @@ class LedgerApiIntegrationTest(
             """{"eventType":"PURCHASE_CONFIRMED","eventId":"$eventId","referenceId":"order:1","effectiveAt":"2026-12-11T10:00:00+09:00","amount":$amount,"fee":$fee,"sellerId":$sellerId}""",
         )
 
-        test("2100 차변 총액 / 판매자 예치금 대변 총액-수수료 / 4100 대변 수수료. 판매자 계정이 없으면 만든다") {
+        test("2100 차변 총액 / 회원 예치금 대변 총액-수수료 / 4100 대변 수수료. 판매자 계정이 없으면 만든다") {
             val sellerId = seq.incrementAndGet()
             count("SELECT count(*) FROM ledger_accounts WHERE owner_type = 'MEMBER' AND owner_id = ?", sellerId) shouldBe 0
 
@@ -193,7 +193,7 @@ class LedgerApiIntegrationTest(
                 jsonPath("$.entries[0].accountCode") { value("2100") }
                 jsonPath("$.entries[0].direction") { value("DEBIT") }
                 jsonPath("$.entries[0].amount") { value(10_000) }
-                jsonPath("$.entries[1].accountName") { value("판매자 예치금 (회원 #$sellerId)") }
+                jsonPath("$.entries[1].accountName") { value("회원 예치금 (회원 #$sellerId)") }
                 jsonPath("$.entries[1].direction") { value("CREDIT") }
                 jsonPath("$.entries[1].amount") { value(9_000) }
                 jsonPath("$.entries[2].accountCode") { value("4100") }
@@ -229,6 +229,30 @@ class LedgerApiIntegrationTest(
             jsonPath("$.entries[0].accountCode") { value("1130") }
             jsonPath("$.entries[1].accountCode") { value("2100") }
         }
+    }
+
+    test("결제 후 취소: 카드는 1111 역분개, 계좌이체는 구매자 회원 예치금(없으면 생성)에 환불 미지급금") {
+        post(body("order_history:cc", eventType = "CREDIT_CARD_PAYMENT_CANCELLED", amount = 10_000)).andExpect {
+            status { isCreated() }
+            jsonPath("$.entries[0].accountCode") { value("2100") }
+            jsonPath("$.entries[0].direction") { value("DEBIT") }
+            jsonPath("$.entries[1].accountCode") { value("1111") }
+            jsonPath("$.entries[1].direction") { value("CREDIT") }
+        }
+
+        val buyerId = 70_001L
+        val transfer = """{"eventType":"BANK_TRANSFER_PAYMENT_CANCELLED","eventId":"order_history:bc","referenceId":"order:1","effectiveAt":"2026-12-11T10:00:00+09:00","amount":7000,"buyerId":$buyerId}"""
+        post(transfer).andExpect {
+            status { isCreated() }
+            jsonPath("$.entries[0].accountCode") { value("2100") }
+            jsonPath("$.entries[1].accountName") { value("회원 예치금 (회원 #$buyerId)") }
+            jsonPath("$.entries[1].direction") { value("CREDIT") }
+            jsonPath("$.entries[1].amount") { value(7_000) }
+        }
+        mockMvc.get("/api/v1/ledger/accounts/members/$buyerId").andExpect { jsonPath("$.balance") { value(7_000) } }
+
+        post(transfer.replace(",\"buyerId\":$buyerId", "").replace("order_history:bc", "order_history:bc2"))
+            .andExpect { status { isBadRequest() } }
     }
 
     test("시스템 계정: 1100·1111·1120·1130·1140 자산, 2100 주문결제보관금, 4100 판매수수료 수익") {

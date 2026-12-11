@@ -20,6 +20,8 @@ data class PostTransactionRequest(
     @field:NotNull @field:Positive val amount: Long?,
     @field:Schema(description = "판매수수료 (원). PURCHASE_CONFIRMED 에 필요", example = "1000")
     val fee: Long? = null,
-    @field:Schema(description = "판매자 회원 id. PURCHASE_CONFIRMED 에 필요 (판매자 예치금 계정)", example = "3")
+    @field:Schema(description = "판매자 회원 id. PURCHASE_CONFIRMED 에 필요 (회원 예치금 계정)", example = "3")
     val sellerId: Long? = null,
+    @field:Schema(description = "구매자 회원 id. BANK_TRANSFER_PAYMENT_CANCELLED 에 필요 (회원 예치금 계정)", example = "5")
+    val buyerId: Long? = null,
 )

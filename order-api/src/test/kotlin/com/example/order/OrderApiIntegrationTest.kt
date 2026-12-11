@@ -294,6 +294,33 @@ class OrderApiIntegrationTest(
             )
         }
 
+        test("결제 후 취소: 카드·휴대폰·계좌이체별 취소 이벤트, 구매자 id 를 보낸다. 결제 전 취소는 요청하지 않는다") {
+            val card = orderPaidWith("CARD")
+            change(card, buyer, "PAID").andExpect { status { isOk() } }
+            change(card, buyer, "CANCELLED").andExpect { status { isOk() } }
+            val mobile = orderPaidWith("MOBILE")
+            change(mobile, buyer, "PAID").andExpect { status { isOk() } }
+            change(mobile, seller, "PREPARING").andExpect { status { isOk() } }
+            change(mobile, buyer, "CANCELLED").andExpect { status { isOk() } }
+            val transfer = orderPaidWith("BANK_TRANSFER")
+            change(transfer, buyer, "PAID").andExpect { status { isOk() } }
+            change(transfer, buyer, "CANCELLED").andExpect { status { isOk() } }
+            change(orderPaidWith("CARD"), buyer, "CANCELLED").andExpect { status { isOk() } } // 결제 전 취소
+
+            val cancelled = stub.ledgerRequests().map { jsonMapper.readTree(it) }.filter { it["eventType"].asString().endsWith("_CANCELLED") }
+            cancelled.map { it["eventType"].asString() to it["referenceId"].asString() } shouldBe listOf(
+                "CREDIT_CARD_PAYMENT_CANCELLED" to "order:$card",
+                "MOBILE_PAYMENT_CANCELLED" to "order:$mobile",
+                "BANK_TRANSFER_PAYMENT_CANCELLED" to "order:$transfer",
+            )
+            val historyId = jdbcTemplate.queryForObject(
+                "SELECT id FROM order_histories WHERE order_no = ? AND to_status = 'CANCELLED'", Long::class.java, transfer,
+            )
+            cancelled[2]["eventId"].asString() shouldBe "order_history:$historyId"
+            cancelled[2]["amount"].asLong() shouldBe 10_000
+            cancelled[2]["buyerId"].asLong() shouldBe buyer
+        }
+
         test("원장 대상이 아닌 결제수단(포인트), PAID 가 아닌 상태 변경은 요청하지 않는다") {
             change(orderPaidWith("POINT"), buyer, "PAID").andExpect { status { isOk() } }
 

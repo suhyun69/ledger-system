@@ -13,7 +13,7 @@ import org.springframework.transaction.support.TransactionTemplate
 data class MemberAccountResult(val account: LedgerAccount, val created: Boolean)
 
 /**
- * 회원 계정(판매자 예치금, 부채). 회원당 하나이며 account_code 는 10000 부터 순번이다.
+ * 회원 계정(회원 예치금, 부채). 회원당 하나이며 account_code 는 10000 부터 순번이다.
  * 가입 때 member-api 가 만들고, 구매확정 때 판매자 계정이 없으면(가입 때 실패, 기존 회원) 여기서 만든다.
  */
 @Service

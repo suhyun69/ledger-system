@@ -10,7 +10,7 @@ import jakarta.persistence.Id
 import jakarta.persistence.Table
 
 /**
- * 계정과목. 시스템 계정은 마이그레이션으로 만들고, 회원 계정(판매자 예치금)은 [memberDeposit] 로 만든다.
+ * 계정과목. 시스템 계정은 마이그레이션으로 만들고, 회원 계정(회원 예치금)은 [memberDeposit] 로 만든다.
  * currency, created_at 은 DB 기본값을 쓴다.
  */
 @Entity
@@ -43,10 +43,10 @@ class LedgerAccount(
     companion object {
         const val OWNER_MEMBER = "MEMBER"
 
-        /** 회원 계정: 판매자 예치금 (부채, 대변 잔액) */
+        /** 회원 계정: 회원 예치금 (부채, 대변 잔액) */
         fun memberDeposit(accountCode: String, memberId: Long) = LedgerAccount(
             accountCode = accountCode,
-            accountName = "판매자 예치금 (회원 #$memberId)",
+            accountName = "회원 예치금 (회원 #$memberId)",
             accountType = "LIABILITY",
             normalBalance = Direction.CREDIT,
             ownerType = OWNER_MEMBER,

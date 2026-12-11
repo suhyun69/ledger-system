@@ -34,7 +34,7 @@ class LedgerCommandController(
     @PostMapping
     fun post(@Valid @RequestBody request: PostTransactionRequest): ResponseEntity<TransactionView> {
         val eventType = LedgerEventType.from(request.eventType!!) ?: throw UnsupportedEventTypeException(request.eventType)
-        val input = PostingInput(amount = request.amount!!, fee = request.fee, sellerId = request.sellerId)
+        val input = PostingInput(amount = request.amount!!, fee = request.fee, sellerId = request.sellerId, buyerId = request.buyerId)
         eventType.validate(input)?.let { throw InvalidLedgerRequestException(it) }
         val result = ledgerCommandService.post(
             PostCommand(
