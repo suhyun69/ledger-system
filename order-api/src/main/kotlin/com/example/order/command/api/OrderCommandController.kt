@@ -22,7 +22,10 @@ class OrderCommandController(
     private val orderCommandService: OrderCommandService,
 ) {
 
-    @Operation(summary = "주문 생성", description = "요청한 회원이 구매자. 수수료(결제 총액의 10%, 버림)를 뺀 금액이 amount 로 저장된다.")
+    @Operation(
+        summary = "주문 생성",
+        description = "요청한 회원이 구매자. 저장 금액 = 예치금(depositAmount) + 결제 총액(totalAmount), 수수료 = 저장 금액의 10%(버림), amount = 저장 금액 - 수수료",
+    )
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     fun create(
@@ -32,7 +35,8 @@ class OrderCommandController(
         buyerId = memberId,
         sellerId = request.sellerId!!,
         payMethod = request.payMethod!!,
-        totalAmount = request.totalAmount!!,
+        paymentAmount = request.totalAmount!!,
+        depositAmount = request.depositAmount ?: 0,
     )
 
     @Operation(summary = "주문 상태 변경", description = "결제·취소·구매확정·반품요청은 구매자, 상품준비·배송·배송완료·반품완료는 판매자")

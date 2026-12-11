@@ -99,7 +99,7 @@ make up
 | GET | `/api/v1/members/me` | 필요 | 내 정보 |
 | GET | `/api/v1/members/{memberId}` | - | 회원 조회 |
 | GET | `/api/v1/admin/members?page=0&size=20` | - | 회원 목록 (`size` 최대 100) |
-| POST | `/api/v1/orders` | 구매자 | 주문 생성 → `201 {"orderNo","totalAmount","amount","fee"}` |
+| POST | `/api/v1/orders` | 구매자 | 주문 생성 `{"sellerId","payMethod","totalAmount"(결제 총액),"depositAmount"?}` → `201 {"orderNo","totalAmount"(저장 금액),"amount","fee","depositAmount","paymentAmount"}`. 저장 금액 = 예치금 + 결제 총액, 수수료 = 저장 금액의 10% |
 | POST | `/api/v1/orders/{orderNo}/status` | 구매자 또는 판매자 | 상태 변경 `{"status","reason"}` (구매자/판매자 규칙 구분) |
 | GET | `/api/v1/orders?as=BUYER\|SELLER` | 필요 | 내 주문 목록 |
 | GET | `/api/v1/orders/{orderNo}` | 주문 당사자 | 주문 조회 |

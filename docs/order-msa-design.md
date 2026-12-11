@@ -336,7 +336,22 @@ class Order private constructor(
    - `orderRepository.saveAndFlush(Order.create(...))`
    - `orderHistoryRepository.save(OrderHistory(orderNo, from = null, to = CREATED, changedBy = buyerId))`
 4. 커밋 후 `order.created`, `order.fee` 메트릭을 기록합니다.
-5. `CreateOrderResponse(orderNo, totalAmount, amount, fee)` 를 반환합니다.
+5. `CreateOrderResponse(orderNo, totalAmount, amount, fee, depositAmount, paymentAmount)` 를 반환합니다.
+
+### 예치금 사용 금액 (`orders.deposit_amount`, V2)
+
+| 이름 | 뜻 | 예 |
+|---|---|---|
+| 예치금 사용 `depositAmount` | 회원 예치금으로 낼 금액 (`orders.deposit_amount`) | 4,000 |
+| 결제 총액 요청 `totalAmount`, 응답·조회 `paymentAmount` | 결제수단으로 낼 금액 | 6,000 |
+| 저장 금액 응답·조회 `totalAmount` | 예치금 + 결제 총액 = `amount + fee` | 10,000 |
+| 수수료 `fee` | 저장 금액의 10% (버림) | 1,000 |
+| `amount` | 저장 금액 - 수수료 (`orders.amount`) | 9,000 |
+
+- 예치금·결제 총액은 0 이상, 합(저장 금액)은 1원 이상이어야 합니다 (아니면 `400`). 전액 예치금(결제 총액 0)도 됩니다.
+- 요청의 `totalAmount` 는 결제 총액, 응답·조회의 `totalAmount` 는 저장 금액입니다. 예치금이 0 이면 둘이 같아 기존 호출과 호환됩니다.
+- **지금은 저장만 합니다.** 구매자의 예치금 잔액 확인, 원장 반영(회원 예치금 차감)은 아직 없습니다.
+  원장의 결제완료 분개는 여전히 저장 금액 전체를 결제수단 미수금으로 기록합니다.
 
 > 같은 클래스 안에서 `@Transactional` 메서드를 호출하면 프록시를 거치지 않아 트랜잭션이 적용되지 않습니다. 그래서 생성은 `TransactionTemplate` 을 씁니다.
 
@@ -490,9 +505,13 @@ DTO:
 data class CreateOrderRequest(
     @field:NotNull @field:Positive val sellerId: Long?,      // nullable + @NotNull: 누락 시 Jackson 오류 대신 검증 400
     @field:NotNull val payMethod: PayMethod?,
-    @field:NotNull @field:Positive val totalAmount: Long?,   // 결제 총액 (수수료 포함). 저장되는 amount 와 구분
+    @field:NotNull @field:PositiveOrZero val totalAmount: Long?,   // 결제 총액: 결제수단으로 낼 금액
+    @field:PositiveOrZero val depositAmount: Long? = null,         // 예치금 사용 금액 (기본 0). 저장 금액 = 예치금 + 결제 총액
 )
-data class CreateOrderResponse(val orderNo: Long, val totalAmount: Long, val amount: Long, val fee: Long)
+data class CreateOrderResponse(
+    val orderNo: Long, val totalAmount: Long /* 저장 금액 */, val amount: Long, val fee: Long,
+    val depositAmount: Long, val paymentAmount: Long /* 결제 총액 */,
+)
 
 data class ChangeStatusRequest(
     @field:NotNull val status: OrderStatus?,

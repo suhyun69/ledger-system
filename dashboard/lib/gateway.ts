@@ -88,8 +88,18 @@ export function joinMember(email: string) {
 }
 
 /** buyerId 가 구매자로 주문한다 */
-export function createOrder(buyerId: number, body: { sellerId: number; payMethod: string; totalAmount: number }) {
-  return call<{ orderNo: number; totalAmount: number; amount: number; fee: number }>("/api/v1/orders", {
+export function createOrder(
+  buyerId: number,
+  body: { sellerId: number; payMethod: string; totalAmount: number; depositAmount: number },
+) {
+  return call<{
+    orderNo: number;
+    totalAmount: number;
+    amount: number;
+    fee: number;
+    depositAmount: number;
+    paymentAmount: number;
+  }>("/api/v1/orders", {
     method: "POST",
     memberId: buyerId,
     body: JSON.stringify(body),

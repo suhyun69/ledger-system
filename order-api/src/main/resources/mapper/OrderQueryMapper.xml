@@ -12,6 +12,8 @@
             <arg column="amount" javaType="_long" name="amount"/>
             <arg column="fee" javaType="_long" name="fee"/>
             <arg column="total_amount" javaType="_long" name="totalAmount"/>
+            <arg column="deposit_amount" javaType="_long" name="depositAmount"/>
+            <arg column="payment_amount" javaType="_long" name="paymentAmount"/>
             <arg column="status" javaType="com.example.order.command.domain.OrderStatus" name="status"/>
             <arg column="created_at" javaType="java.time.LocalDateTime" name="createdAt"/>
             <arg column="updated_at" javaType="java.time.LocalDateTime" name="updatedAt"/>
@@ -31,7 +33,7 @@
     </resultMap>
 
     <sql id="orderColumns">
-        no, buyer_id, seller_id, pay_method, amount, fee, amount + fee AS total_amount, status, created_at, updated_at
+        no, buyer_id, seller_id, pay_method, amount, fee, amount + fee AS total_amount, deposit_amount, amount + fee - deposit_amount AS payment_amount, status, created_at, updated_at
     </sql>
 
     <select id="findByNo" resultMap="orderView">

@@ -28,8 +28,12 @@ export type Order = {
   /** 수수료를 뺀 금액 */
   amount: number;
   fee: number;
-  /** 결제 총액 = amount + fee */
+  /** 저장 금액 = 예치금 + 결제 총액 = amount + fee */
   totalAmount: number;
+  /** 예치금 사용 금액 (지금은 저장만) */
+  depositAmount: number;
+  /** 결제 총액: 결제수단으로 낼 금액 = totalAmount - depositAmount */
+  paymentAmount: number;
   status: OrderStatus;
   createdAt: string;
   updatedAt: string;

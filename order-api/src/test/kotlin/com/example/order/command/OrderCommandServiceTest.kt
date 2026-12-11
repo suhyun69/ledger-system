@@ -67,7 +67,7 @@ class OrderCommandServiceTest : FunSpec({
             val history = slot<OrderHistory>()
             every { historyRepository.save(capture(history)) } answers { history.captured }
 
-            val response = service.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, totalAmount = 10_000)
+            val response = service.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, paymentAmount = 10_000)
 
             response.orderNo shouldBe 10
             response.totalAmount shouldBe 10_000

@@ -8,7 +8,7 @@ data class FeeBreakdown(
 )
 
 /**
- * 수수료 = 결제 총액의 10%, 원 미만 버림. 항상 amount + fee == total.
+ * 수수료 = 저장 금액(예치금 + 결제 총액)의 10%, 원 미만 버림. 항상 amount + fee == total.
  * 요율이 바뀌어도 기존 주문은 저장된 fee 를 쓰므로 영향이 없다. 요율 변경은 코드 배포로 다룬다.
  */
 object FeePolicy {

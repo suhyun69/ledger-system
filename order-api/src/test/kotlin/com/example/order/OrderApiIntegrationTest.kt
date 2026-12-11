@@ -87,6 +87,56 @@ class OrderApiIntegrationTest(
         }
     }
 
+    context("예치금 사용 금액 (저장만)") {
+        fun createWith(totalAmount: Long, depositAmount: String) = mockMvc.post("/api/v1/orders") {
+            header(MEMBER_ID_HEADER, buyer)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"sellerId":$seller,"payMethod":"CARD","totalAmount":$totalAmount$depositAmount}"""
+        }
+
+        test("저장 금액 = 예치금 + 결제 총액, 수수료 = 저장 금액의 10%, amount = 저장 금액 - 수수료") {
+            val body = createWith(6_000, ""","depositAmount":4000""").andExpect {
+                status { isCreated() }
+                jsonPath("$.depositAmount") { value(4_000) }
+                jsonPath("$.paymentAmount") { value(6_000) }
+                jsonPath("$.totalAmount") { value(10_000) }
+                jsonPath("$.fee") { value(1_000) }
+                jsonPath("$.amount") { value(9_000) }
+            }.andReturn().response.contentAsString
+            val orderNo = jsonMapper.readTree(body)["orderNo"].asLong()
+            jdbcTemplate.queryForMap("SELECT amount, fee, deposit_amount FROM orders WHERE no = ?", orderNo)
+                .mapValues { (it.value as Number).toLong() } shouldBe mapOf("amount" to 9_000L, "fee" to 1_000L, "deposit_amount" to 4_000L)
+            mockMvc.get("/api/v1/orders/$orderNo") { header(MEMBER_ID_HEADER, buyer) }.andExpect {
+                jsonPath("$.depositAmount") { value(4_000) }
+                jsonPath("$.paymentAmount") { value(6_000) }
+                jsonPath("$.totalAmount") { value(10_000) }
+            }
+        }
+
+        test("예치금이 없으면 0 (결제 총액 = 저장 금액), 전액 예치금(결제 총액 0)도 된다") {
+            createWith(10_000, "").andExpect {
+                status { isCreated() }
+                jsonPath("$.depositAmount") { value(0) }
+                jsonPath("$.paymentAmount") { value(10_000) }
+                jsonPath("$.totalAmount") { value(10_000) }
+            }
+            createWith(0, ""","depositAmount":5000""").andExpect {
+                status { isCreated() }
+                jsonPath("$.paymentAmount") { value(0) }
+                jsonPath("$.totalAmount") { value(5_000) }
+                jsonPath("$.fee") { value(500) }
+            }
+        }
+
+        test("음수이거나 합이 0원이면 400") {
+            createWith(10_000, ""","depositAmount":-1""").andExpect { status { isBadRequest() } }
+            createWith(0, ""","depositAmount":0""").andExpect {
+                status { isBadRequest() }
+                jsonPath("$.message") { value("결제 총액과 예치금은 0 이상이고, 합(저장 금액)은 1원 이상이어야 합니다. (totalAmount=0, depositAmount=0)") }
+            }
+        }
+    }
+
     test("생성 → 결제 → 준비 → 배송 → 배송완료 → 구매확정, 이력 6건") {
         val orderNo = createdOrderNo()
 

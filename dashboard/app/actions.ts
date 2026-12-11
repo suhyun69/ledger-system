@@ -24,6 +24,14 @@ function positiveInt(form: FormData, key: string): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
+/** 빈 칸은 0 */
+function nonNegativeInt(form: FormData, key: string): number | null {
+  const raw = text(form, key);
+  if (raw === "") return 0;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
 function fail(prev: ActionState, message: string): ActionState {
   return { ok: false, message, seq: prev.seq + 1 };
 }
@@ -52,14 +60,17 @@ export async function addMember(prev: ActionState, form: FormData): Promise<Acti
 export async function addOrder(prev: ActionState, form: FormData): Promise<ActionState> {
   const buyerId = positiveInt(form, "buyerId");
   const sellerId = positiveInt(form, "sellerId");
-  const totalAmount = positiveInt(form, "totalAmount");
+  const totalAmount = nonNegativeInt(form, "totalAmount");
   const payMethod = text(form, "payMethod");
+  const depositAmount = nonNegativeInt(form, "depositAmount");
   if (!buyerId) return fail(prev, "구매자를 선택하세요.");
   if (!sellerId) return fail(prev, "판매자를 선택하세요.");
-  if (!totalAmount) return fail(prev, "결제 총액은 1원 이상이어야 합니다.");
+  if (totalAmount === null || depositAmount === null) return fail(prev, "결제 금액과 예치금은 0원 이상이어야 합니다.");
+  if (totalAmount + depositAmount < 1) return fail(prev, "예치금 + 결제 금액은 1원 이상이어야 합니다.");
   try {
-    const order = await createOrder(buyerId, { sellerId, payMethod, totalAmount });
-    return done(prev, `주문 #${order.orderNo} 생성 (수수료 ${order.fee.toLocaleString()}원)`);
+    const order = await createOrder(buyerId, { sellerId, payMethod, totalAmount, depositAmount });
+    const deposit = order.depositAmount ? `, 예치금 ${order.depositAmount.toLocaleString()}원` : "";
+    return done(prev, `주문 #${order.orderNo} 생성 (수수료 ${order.fee.toLocaleString()}원${deposit})`);
   } catch (e) {
     return fail(prev, errorMessage(e));
   }

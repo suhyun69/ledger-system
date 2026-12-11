@@ -52,13 +52,13 @@ class OrderStatusTest : FunSpec({
     }
 
     test("Order.changeStatus: 허용 전이는 이전 상태를 돌려준다") {
-        val order = Order.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, totalAmount = 10_000)
+        val order = Order.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, paymentAmount = 10_000)
         order.changeStatus(PAID, BUYER) shouldBe CREATED
         order.status shouldBe PAID
     }
 
     test("Order.changeStatus: 주체가 다르면 403, 전이 불가면 409 이고 상태는 그대로") {
-        val order = Order.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, totalAmount = 10_000)
+        val order = Order.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, paymentAmount = 10_000)
 
         shouldThrow<OrderAccessDeniedException> { order.changeStatus(PAID, SELLER) }
         shouldThrow<InvalidOrderStatusTransitionException> { order.changeStatus(SHIPPING, SELLER) }
@@ -66,14 +66,14 @@ class OrderStatusTest : FunSpec({
     }
 
     test("Order.actorOf") {
-        val order = Order.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, totalAmount = 10_000)
+        val order = Order.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, paymentAmount = 10_000)
         order.actorOf(1) shouldBe BUYER
         order.actorOf(2) shouldBe SELLER
         order.actorOf(3).shouldBeNull()
     }
 
     test("Order.create 는 수수료를 떼고 CREATED 로 시작한다") {
-        val order = Order.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, totalAmount = 10_000)
+        val order = Order.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, paymentAmount = 10_000)
         order.amount shouldBe 9_000
         order.fee shouldBe 1_000
         order.totalAmount shouldBe 10_000

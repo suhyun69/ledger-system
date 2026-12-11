@@ -83,8 +83,14 @@ export function OrderForm({ members, onDone }: { members: Member[]; onDone: (mes
   const sellers = members.filter((m) => m.id !== buyerId);
   const [sellerId, setSellerId] = useState<number>(sellers[0]?.id ?? 0);
   const [total, setTotal] = useState("10000");
-  const totalNumber = Number(total);
-  const preview = Number.isSafeInteger(totalNumber) && totalNumber > 0 ? feeOf(totalNumber) : null;
+  const [deposit, setDeposit] = useState("0");
+  // 수수료 = (예치금 + 결제 금액)의 10%, amount = 예치금 + 결제 금액 - 수수료
+  const won0 = (value: string) => (value.trim() === "" ? 0 : Number(value)); // 빈 칸은 0원
+  const depositNumber = won0(deposit);
+  const totalNumber = won0(total);
+  const valid = [depositNumber, totalNumber].every((n) => Number.isSafeInteger(n) && n >= 0);
+  const stored = depositNumber + totalNumber;
+  const preview = valid && stored > 0 ? feeOf(stored) : null;
 
   if (members.length < 2) return <Empty>주문하려면 회원이 2명 이상 필요합니다. member 칸에서 먼저 추가하세요.</Empty>;
 
@@ -121,6 +127,22 @@ export function OrderForm({ members, onDone }: { members: Member[]; onDone: (mes
           </select>
         </Field>
       </div>
+      <Field
+        label="예치금 사용 (원)"
+        htmlFor="o-deposit"
+        hint="회원 예치금으로 낼 금액. 지금은 주문에 저장만 해요 (잔액 확인·차감 없음)."
+      >
+        <input
+          id="o-deposit"
+          name="depositAmount"
+          type="number"
+          min={0}
+          step={1}
+          value={deposit}
+          onChange={(e) => setDeposit(e.target.value)}
+          className="nb-field font-mono"
+        />
+      </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="결제수단" htmlFor="o-pay">
           <select id="o-pay" name="payMethod" className="nb-field" defaultValue="CARD">
@@ -131,12 +153,12 @@ export function OrderForm({ members, onDone }: { members: Member[]; onDone: (mes
             ))}
           </select>
         </Field>
-        <Field label="결제 총액 (원)" htmlFor="o-total">
+        <Field label="결제 금액 (원)" htmlFor="o-total">
           <input
             id="o-total"
             name="totalAmount"
             type="number"
-            min={1}
+            min={0}
             step={1}
             required
             value={total}
@@ -151,7 +173,7 @@ export function OrderForm({ members, onDone }: { members: Member[]; onDone: (mes
           <p className="font-mono text-base">{preview ? won(preview.fee) : "-"}</p>
         </div>
         <div className="px-3 py-2">
-          저장 금액 (amount)
+          판매자 정산금
           <p className="font-mono text-base">{preview ? won(preview.amount) : "-"}</p>
         </div>
       </div>

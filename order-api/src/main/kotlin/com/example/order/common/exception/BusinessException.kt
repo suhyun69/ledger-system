@@ -9,6 +9,12 @@ sealed class BusinessException(
     cause: Throwable? = null,
 ) : RuntimeException(message, cause)
 
+class InvalidOrderAmountException(paymentAmount: Long, depositAmount: Long) :
+    BusinessException(
+        HttpStatus.BAD_REQUEST,
+        "결제 총액과 예치금은 0 이상이고, 합(저장 금액)은 1원 이상이어야 합니다. (totalAmount=$paymentAmount, depositAmount=$depositAmount)",
+    )
+
 class SelfOrderNotAllowedException :
     BusinessException(HttpStatus.BAD_REQUEST, "자기 자신에게 주문할 수 없습니다.")
 

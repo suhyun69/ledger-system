@@ -243,14 +243,20 @@ export function OrderDetail({
         <Row label="pay_method">
           {PAY_METHOD_LABEL[order.payMethod]} <span className="font-mono text-xs">{order.payMethod}</span>
         </Row>
-        <Row label="결제 총액" mono>
-          {won(order.totalAmount)}
+        <Row label="예치금 사용" mono>
+          {won(order.depositAmount)}
         </Row>
-        <Row label="amount" mono>
-          {won(order.amount)}
+        <Row label="결제 총액" mono>
+          {won(order.paymentAmount)}
+        </Row>
+        <Row label="저장 금액" mono>
+          {won(order.totalAmount)}
         </Row>
         <Row label="fee (10%)" mono>
           {won(order.fee)}
+        </Row>
+        <Row label="amount" mono>
+          {won(order.amount)}
         </Row>
         <Row label="created_at" mono>
           {fullTime(order.createdAt)}

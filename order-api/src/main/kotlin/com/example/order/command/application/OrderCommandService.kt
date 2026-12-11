@@ -40,12 +40,14 @@ class OrderCommandService(
      * 판매자 확인(Feign)은 트랜잭션 밖에서 먼저 한다. 원격 호출을 기다리는 동안 DB 커넥션을 잡지 않기 위해서다.
      * 같은 클래스 안의 @Transactional 호출은 프록시를 거치지 않으므로 TransactionTemplate 을 쓴다.
      */
-    fun create(buyerId: Long, sellerId: Long, payMethod: PayMethod, totalAmount: Long): CreateOrderResponse {
+    /** [paymentAmount] 결제 총액(결제수단) + [depositAmount] 예치금 = 저장 금액. 수수료는 저장 금액의 10% */
+    fun create(buyerId: Long, sellerId: Long, payMethod: PayMethod, paymentAmount: Long, depositAmount: Long = 0): CreateOrderResponse {
         if (buyerId == sellerId) throw SelfOrderNotAllowedException()
+        Order.validateAmounts(paymentAmount, depositAmount)
         verifySeller(sellerId)
 
         val order = transactionTemplate.execute {
-            val order = orderRepository.saveAndFlush(Order.create(buyerId, sellerId, payMethod, totalAmount))
+            val order = orderRepository.saveAndFlush(Order.create(buyerId, sellerId, payMethod, paymentAmount, depositAmount))
             orderHistoryRepository.save(
                 OrderHistory(orderNo = order.no!!, fromStatus = null, toStatus = order.status, changedBy = buyerId),
             )
@@ -53,8 +55,18 @@ class OrderCommandService(
             order
         }!!
 
-        log.info("order created: no={}, buyerId={}, sellerId={}, amount={}, fee={}", order.no, buyerId, sellerId, order.amount, order.fee)
-        return CreateOrderResponse(orderNo = order.no!!, totalAmount = order.totalAmount, amount = order.amount, fee = order.fee)
+        log.info(
+            "order created: no={}, buyerId={}, sellerId={}, amount={}, fee={}, depositAmount={}",
+            order.no, buyerId, sellerId, order.amount, order.fee, order.depositAmount,
+        )
+        return CreateOrderResponse(
+            orderNo = order.no!!,
+            totalAmount = order.totalAmount,
+            amount = order.amount,
+            fee = order.fee,
+            depositAmount = order.depositAmount,
+            paymentAmount = order.paymentAmount,
+        )
     }
 
     /** 주문 상태 변경 + 이력 INSERT. 동시 변경은 @Version 충돌로 하나만 성공한다. */
