@@ -10,6 +10,14 @@ export const EVENT_TYPE_LABEL: Record<string, string> = {
   PURCHASE_CONFIRMED: "구매확정",
 };
 
+export const ACCOUNT_TYPE_LABEL: Record<string, string> = {
+  ASSET: "자산",
+  LIABILITY: "부채",
+  EQUITY: "자본",
+  REVENUE: "수익",
+  EXPENSE: "비용",
+};
+
 export const DIRECTION_LABEL: Record<Direction, string> = { DEBIT: "차변", CREDIT: "대변" };
 
 export function eventLabel(eventType: string): string {

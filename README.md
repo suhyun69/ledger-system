@@ -111,7 +111,9 @@ make up
 | GET | `/api/v1/ledger/accounts/members/{memberId}` | - | 회원 계정과 잔액 (없으면 `404`) |
 | GET | `/api/v1/ledger/transactions?referenceId=order:1` | - | 원장 거래 목록 (분개 포함, 최신순) |
 | GET | `/api/v1/ledger/transactions/{transactionId}` | - | 원장 거래 단건 |
-| GET | `/api/v1/ledger/accounts` | - | 계정별 차변·대변 합과 잔액 |
+| GET | `/api/v1/ledger/accounts` | - | 계정별 차변·대변 합과 잔액 (`ledger_balances`) |
+| GET | `/api/v1/ledger/accounts/{accountId}` | - | 계정과 잔액, 마지막 전기 시각 (없으면 `404`) |
+| GET | `/api/v1/ledger/accounts/{accountId}/entries` | - | 계정별 원장: 그 계정의 분개, 최신순 (`page`, `size` 최대 100) |
 
 `X-Member-Id` 가 필요한 API 에 헤더가 없으면 `400` 입니다.
 
@@ -149,10 +151,13 @@ curl -s 'localhost:8080/api/v1/admin/members?page=0&size=20'
   - 포인트 주문은 결제완료 분개가 없으므로 구매확정 분개도 남기지 않습니다.
 - 위 결제수단의 주문을 결제 후 취소(`PAID`·`PREPARING` → `CANCELLED`)하면 결제수단별 취소 이벤트를 기록합니다. 결제 전(`CREATED`) 취소는 기록하지 않습니다.
   - 카드 `CREDIT_CARD_PAYMENT_CANCELLED`, 휴대폰 `MOBILE_PAYMENT_CANCELLED`: 결제완료의 역분개 (`2100` 차변 / `1111`·`1130` 대변)
-  - 계좌이체 `BANK_TRANSFER_PAYMENT_CANCELLED`: `2100` 차변 / 구매자의 `회원 예치금` 대변 (돌려줄 돈, 환불 미지급금). 요청에 `buyerId` 가 필요합니다.
+  - 계좌이체 `BANK_TRANSFER_PAYMENT_CANCELLED`: `2100` 차변 / 구매자의 `회원 예치금` 대변. 요청에 `buyerId` 가 필요합니다.
+    환불금은 송금하지 않고 회원 예치금으로 남습니다. 예치금은 회원이 그대로 가지며, 결제 사용·출금 요청은 아직 없습니다.
 - 회원이 가입하면 member-api 가 ledger-api 에 회원 계정(회원 예치금, 부채)을 만듭니다. 판매 대금(구매확정)과 환불(계좌이체 취소)을 한 계정에 쌓습니다. `account_code` 는 10000 부터 순번이고 `owner_type=MEMBER`, `owner_id=회원 id` 로 잇습니다.
   가입 때 실패했거나 기능 추가 전 회원이면 구매확정·계좌이체 취소 때 ledger-api 가 만듭니다. 계정 생성이 실패해도 가입은 `201` 입니다.
-- `(event_type, event_id)` 가 유니크라 같은 이벤트를 다시 보내도 한 번만 기록됩니다(재시도·재전송 안전).
+- 전기(Posting): 거래·분개를 기록하는 같은 트랜잭션에서 계정별 잔액(`ledger_balances`)에 차변·대변 합과 잔액을 더합니다.
+  잔액 조회는 분개를 다시 더하지 않고 이 테이블을 읽습니다. 잔액 행이 없으면 거래·분개까지 롤백(`500`)됩니다.
+- `(event_type, event_id)` 가 유니크라 같은 이벤트를 다시 보내도 한 번만 기록되고, 잔액에도 한 번만 전기됩니다(재시도·재전송 안전).
 - ledger-api 장애여도 주문 상태 변경은 성공(`200`)합니다. 실패는 order-api 의 WARN 로그(`ledger post failed`)와 `order_ledger_post_total{result="failure"}` 로 남으니, 로그의 값으로 같은 요청을 다시 보내면 됩니다.
 
 ```bash

@@ -20,5 +20,12 @@ class TransactionNotFoundException(transactionId: Long) :
     BusinessException(HttpStatus.NOT_FOUND, "원장 거래를 찾을 수 없습니다. (id=$transactionId)")
 
 /** 분개 규칙이 쓰는 계정이 ledger_accounts 에 없다 (설정·마이그레이션 오류). */
+class AccountIdNotFoundException(accountId: Long) :
+    BusinessException(HttpStatus.NOT_FOUND, "계정을 찾을 수 없습니다. (id=$accountId)")
+
+/** 전기할 잔액 행이 없다 (계정은 있는데 ledger_balances 가 없음). 거래·분개까지 롤백한다. */
+class BalanceNotFoundException(accountId: Long) :
+    BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "계정 잔액을 찾을 수 없습니다. (account_id=$accountId)")
+
 class AccountNotFoundException(accountCode: String) :
     BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "계정을 찾을 수 없습니다. (account_code=$accountCode)")

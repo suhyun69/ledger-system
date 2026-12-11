@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { BoardData } from "@/lib/types";
 import { idOf } from "@/lib/ledger-labels";
 import { EntryCard, HistoryCard, MemberCard, OrderCard, TransactionCard } from "./cards";
-import { EntryDetail, HistoryDetail, MemberDetail, OrderDetail, TransactionDetail } from "./details";
+import { AccountDetail, EntryDetail, HistoryDetail, MemberDetail, OrderDetail, TransactionDetail } from "./details";
 import { HistoryForm, MemberForm, OrderForm } from "./forms";
 import { Modal } from "./Modal";
 
@@ -17,7 +17,8 @@ type Detail =
   | { kind: "order"; no: number }
   | { kind: "history"; id: number }
   | { kind: "transaction"; id: number }
-  | { kind: "entry"; id: number };
+  | { kind: "entry"; id: number }
+  | { kind: "account"; id: number };
 
 /** add 가 없는 칸(원장)은 읽기 전용: ledger-api 가 카드 결제완료 이벤트로만 기록한다 */
 const COLUMNS: { key: ColumnKey; color: string; add?: { modalTitle: string; label: string } }[] = [
@@ -166,6 +167,7 @@ export function KanbanBoard({ data }: { data: BoardData }) {
         onOpenHistory={(id) => setDetail({ kind: "history", id })}
         onOpenTransaction={openTransaction}
         onOpenEntry={(id) => setDetail({ kind: "entry", id })}
+        onOpenAccount={(id) => setDetail({ kind: "account", id })}
         onToast={setToast}
       />
 
@@ -185,6 +187,7 @@ function DetailModal({
   onOpenHistory,
   onOpenTransaction,
   onOpenEntry,
+  onOpenAccount,
   onToast,
 }: {
   detail: Detail | null;
@@ -195,6 +198,7 @@ function DetailModal({
   onOpenHistory: (id: number) => void;
   onOpenTransaction: (id: number) => void;
   onOpenEntry: (id: number) => void;
+  onOpenAccount: (id: number) => void;
   onToast: (message: string) => void;
 }) {
   const orders = data.orders.content;
@@ -225,6 +229,7 @@ function DetailModal({
           transactions={transactions}
           onOpenTransaction={onOpenTransaction}
           onOpenEntry={onOpenEntry}
+          onOpenAccount={onOpenAccount}
         />
       );
     }
@@ -259,6 +264,7 @@ function DetailModal({
           onOpenOrder={onOpenOrder}
           onOpenHistory={onOpenHistory}
           onOpenEntry={onOpenEntry}
+          onOpenAccount={onOpenAccount}
         />
       );
     }
@@ -272,9 +278,24 @@ function DetailModal({
           entry={entry}
           tx={transactions.find((t) => t.transactionId === entry.transactionId)}
           onOpenTransaction={onOpenTransaction}
+          onOpenAccount={onOpenAccount}
         />
       );
     }
+  } else if (detail?.kind === "account") {
+    // 이름은 보드의 분개에서 찾는다 (잔액·계정별 원장은 모달이 불러온다)
+    const name = transactions.flatMap((t) => t.entries).find((e) => e.accountId === detail.id)?.accountName;
+    title = name ?? "계정";
+    color = "bg-nb-lime";
+    content = (
+      <AccountDetail
+        accountId={detail.id}
+        isKnownTransaction={(id) => transactions.some((t) => t.transactionId === id)}
+        isKnownOrder={(no) => orders.some((o) => o.no === no)}
+        onOpenTransaction={onOpenTransaction}
+        onOpenOrder={onOpenOrder}
+      />
+    );
   }
 
   return (

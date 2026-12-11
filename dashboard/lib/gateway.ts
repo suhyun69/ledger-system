@@ -1,5 +1,15 @@
 import "server-only";
-import type { BoardData, LedgerTransaction, Member, Order, OrderHistory, Page } from "./types";
+import type {
+  AccountEntry,
+  AccountLedger,
+  BoardData,
+  LedgerAccount,
+  LedgerTransaction,
+  Member,
+  Order,
+  OrderHistory,
+  Page,
+} from "./types";
 
 // 모든 호출은 gateway(유일한 외부 진입점)를 거친다. 인증이 없으므로 회원은 X-Member-Id 헤더로 알린다.
 const GATEWAY_URL = process.env.GATEWAY_URL ?? "http://localhost:8080";
@@ -46,6 +56,15 @@ export async function getBoardData(): Promise<BoardData> {
     call<Page<LedgerTransaction>>("/api/v1/ledger/transactions?page=0&size=100").catch(() => null),
   ]);
   return { members, orders, histories, ledger };
+}
+
+/** 계정과 잔액, 계정별 원장(최신 분개부터 size 건) */
+export async function getAccountLedger(accountId: number, size: number): Promise<AccountLedger> {
+  const [account, entries] = await Promise.all([
+    call<LedgerAccount>(`/api/v1/ledger/accounts/${accountId}`),
+    call<Page<AccountEntry>>(`/api/v1/ledger/accounts/${accountId}/entries?page=0&size=${size}`),
+  ]);
+  return { account, entries };
 }
 
 export function joinMember(email: string) {

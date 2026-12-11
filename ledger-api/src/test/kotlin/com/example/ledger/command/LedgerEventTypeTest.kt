@@ -1,6 +1,7 @@
 package com.example.ledger.command
 
 import com.example.ledger.command.domain.AccountRef
+import com.example.ledger.command.domain.BalanceDelta
 import com.example.ledger.command.domain.Direction
 import com.example.ledger.command.domain.LedgerEventType
 import com.example.ledger.command.domain.Posting
@@ -70,6 +71,22 @@ class LedgerEventTypeTest : FunSpec({
         type.validate(PostingInput(10_000, fee = 10_000, sellerId = 3)).shouldNotBeNull()
         type.validate(PostingInput(10_000, fee = -1, sellerId = 3)).shouldNotBeNull()
         type.validate(PostingInput(10_000, fee = 1_000, sellerId = 3)).shouldBeNull()
+    }
+
+    test("전기 금액: 같은 계정의 분개는 합치고 account_id 오름차순") {
+        BalanceDelta.of(
+            listOf(
+                30L to Posting(AccountRef.System("x"), Direction.CREDIT, 700),
+                10L to Posting(AccountRef.System("y"), Direction.DEBIT, 1_000),
+                30L to Posting(AccountRef.System("x"), Direction.CREDIT, 300),
+                20L to Posting(AccountRef.System("z"), Direction.DEBIT, 5),
+                10L to Posting(AccountRef.System("y"), Direction.CREDIT, 5),
+            ),
+        ) shouldBe listOf(
+            BalanceDelta(10, debit = 1_000, credit = 5),
+            BalanceDelta(20, debit = 5, credit = 0),
+            BalanceDelta(30, debit = 0, credit = 1_000),
+        )
     }
 
     test("모든 이벤트의 분개는 차변 합 = 대변 합") {

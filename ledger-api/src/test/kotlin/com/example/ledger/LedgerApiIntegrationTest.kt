@@ -142,6 +142,115 @@ class LedgerApiIntegrationTest(
         deposit["balance"].asLong() shouldBe deposit["creditTotal"].asLong() - deposit["debitTotal"].asLong()
     }
 
+    context("전기 (ledger_balances)") {
+        /** 잔액 행이 분개를 다시 더한 값과 다른 계정 (없어야 한다) */
+        fun mismatchedAccounts(): List<Map<String, Any?>> = jdbcTemplate.queryForList(
+            """
+            SELECT a.account_code, b.debit_total, b.credit_total, b.balance, s.debit, s.credit
+            FROM ledger_accounts a
+            JOIN ledger_balances b ON b.account_id = a.account_id
+            CROSS JOIN LATERAL (
+                SELECT COALESCE(SUM(amount) FILTER (WHERE direction = 'DEBIT'), 0)  AS debit,
+                       COALESCE(SUM(amount) FILTER (WHERE direction = 'CREDIT'), 0) AS credit
+                FROM ledger_entries e WHERE e.account_id = a.account_id
+            ) s
+            WHERE b.debit_total <> s.debit OR b.credit_total <> s.credit
+               OR b.balance <> CASE a.normal_balance WHEN 'DEBIT' THEN s.debit - s.credit ELSE s.credit - s.debit END
+            """,
+        )
+
+        fun balanceOf(code: String) = jdbcTemplate.queryForMap(
+            "SELECT b.debit_total, b.credit_total, b.balance, b.version FROM ledger_balances b JOIN ledger_accounts a USING (account_id) WHERE a.account_code = ?",
+            code,
+        ).mapValues { (it.value as Number).toLong() }
+
+        test("거래를 기록하면 계정별 잔액에 전기된다. 다시 보낸 같은 이벤트는 전기하지 않는다") {
+            val before1111 = balanceOf("1111")
+            val before2100 = balanceOf("2100")
+            val eventId = "order_history:${seq.incrementAndGet()}"
+            post(body(eventId, amount = 4_000)).andExpect { status { isCreated() } }
+            post(body(eventId, amount = 4_000)).andExpect { status { isOk() } }
+
+            balanceOf("1111") shouldBe mapOf(
+                "debit_total" to before1111.getValue("debit_total") + 4_000,
+                "credit_total" to before1111.getValue("credit_total"),
+                "balance" to before1111.getValue("balance") + 4_000,
+                "version" to before1111.getValue("version") + 1,
+            )
+            balanceOf("2100").getValue("balance") shouldBe before2100.getValue("balance") + 4_000
+            mismatchedAccounts() shouldBe emptyList()
+        }
+
+        test("동시에 20건을 기록해도 잔액이 정확하다 (원자적 UPDATE)") {
+            val before = balanceOf("2100")
+            val pool = Executors.newFixedThreadPool(10)
+            val statuses = try {
+                pool.invokeAll((1..20).map {
+                    Callable { post(body("order_history:${seq.incrementAndGet()}", amount = 1_000)).andReturn().response.status }
+                }).map { it.get() }
+            } finally {
+                pool.shutdown()
+            }
+            statuses.all { it == 201 } shouldBe true
+            val after = balanceOf("2100")
+            after.getValue("credit_total") shouldBe before.getValue("credit_total") + 20_000
+            after.getValue("version") shouldBe before.getValue("version") + 20
+            mismatchedAccounts() shouldBe emptyList()
+        }
+
+        test("새 회원 계정은 0원 잔액 행과 함께 만들어진다") {
+            val memberId = seq.incrementAndGet()
+            val accountId = jsonMapper.readTree(
+                mockMvc.put("/api/v1/ledger/accounts/members/$memberId").andReturn().response.contentAsString,
+            )["accountId"].asLong()
+            jdbcTemplate.queryForObject("SELECT balance FROM ledger_balances WHERE account_id = ?", Long::class.java, accountId) shouldBe 0
+        }
+
+        test("잔액 행이 없으면 500 이고 거래·분개도 남지 않는다 (같은 트랜잭션)") {
+            val buyerId = seq.incrementAndGet()
+            val accountId = jsonMapper.readTree(
+                mockMvc.put("/api/v1/ledger/accounts/members/$buyerId").andReturn().response.contentAsString,
+            )["accountId"].asLong()
+            jdbcTemplate.update("DELETE FROM ledger_balances WHERE account_id = ?", accountId)
+            val before2100 = balanceOf("2100")
+            val eventId = "order_history:${seq.incrementAndGet()}"
+
+            post(
+                """{"eventType":"BANK_TRANSFER_PAYMENT_CANCELLED","eventId":"$eventId","referenceId":"order:1","effectiveAt":"2026-12-11T10:00:00+09:00","amount":5000,"buyerId":$buyerId}""",
+            ).andExpect { status { isInternalServerError() } }
+
+            count("SELECT count(*) FROM ledger_transactions WHERE event_id = ?", eventId) shouldBe 0
+            count("SELECT count(*) FROM ledger_entries WHERE account_id = ?", accountId) shouldBe 0
+            balanceOf("2100") shouldBe before2100
+            jdbcTemplate.update("INSERT INTO ledger_balances (account_id) VALUES (?)", accountId) // 다른 테스트를 위해 되돌린다
+        }
+
+        test("계정 단건과 계정별 원장(최신순), 없는 계정은 404") {
+            val eventId = "order_history:${seq.incrementAndGet()}"
+            post(body(eventId, amount = 2_500)).andExpect { status { isCreated() } }
+            val accountId = jdbcTemplate.queryForObject("SELECT account_id FROM ledger_accounts WHERE account_code = '1111'", Long::class.java)!!
+
+            mockMvc.get("/api/v1/ledger/accounts/$accountId").andExpect {
+                status { isOk() }
+                jsonPath("$.accountName") { value("카드 매출채권") }
+                jsonPath("$.balance") { value(balanceOf("1111").getValue("balance")) }
+                jsonPath("$.updatedAt") { exists() }
+            }
+            mockMvc.get("/api/v1/ledger/accounts/$accountId/entries?size=1").andExpect {
+                status { isOk() }
+                jsonPath("$.size") { value(1) }
+                jsonPath("$.content.length()") { value(1) }
+                jsonPath("$.content[0].eventType") { value("CREDIT_CARD_PAYMENT_COMPLETED") }
+                jsonPath("$.content[0].referenceId") { value("order:1") }
+                jsonPath("$.content[0].direction") { value("DEBIT") }
+                jsonPath("$.content[0].amount") { value(2_500) }
+                jsonPath("$.totalElements") { value(count("SELECT count(*) FROM ledger_entries WHERE account_id = ?", accountId)!!) }
+            }
+            mockMvc.get("/api/v1/ledger/accounts/999999").andExpect { status { isNotFound() } }
+            mockMvc.get("/api/v1/ledger/accounts/999999/entries").andExpect { status { isNotFound() } }
+        }
+    }
+
     context("회원 계정") {
         test("처음 PUT 은 201 로 회원 예치금 계정(부채, 코드 10000 이상)을 만들고, 다시 PUT 하면 200 으로 같은 계정") {
             val memberId = seq.incrementAndGet()

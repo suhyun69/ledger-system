@@ -17,7 +17,7 @@ import java.time.ZoneId
  * - 결제완료(PAID): 결제수단별 이벤트, 결제 총액 ([PAYMENT_EVENTS])
  *   카드 CREDIT_CARD_PAYMENT_COMPLETED(1111), 계좌이체 BANK_TRANSFER_PAYMENT_COMPLETED(1120), 휴대폰 MOBILE_PAYMENT_COMPLETED(1130)
  * - 결제 후 취소(PAID·PREPARING → CANCELLED): 결제수단별 이벤트, 결제 총액, 구매자
- *   카드·휴대폰은 결제완료의 역분개, 계좌이체는 구매자 회원 예치금(환불 미지급금)
+ *   카드·휴대폰은 결제완료의 역분개, 계좌이체는 구매자 회원 예치금으로 환불
  * - 구매확정(CONFIRMED): PURCHASE_CONFIRMED, 결제 총액·수수료·판매자 (주문결제보관금 → 회원 예치금 + 판매수수료 수익)
  * - [PAYMENT_COMPLETED] 에 있는 결제수단만 기록한다. 결제완료 분개가 없는 결제수단(포인트)에
  *   구매확정 분개를 남기면 주문결제보관금이 음수가 되기 때문이다.

@@ -1,15 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { amountOf, eventLabel, idOf } from "@/lib/ledger-labels";
+import { useEffect, useState } from "react";
+import { loadAccountLedger } from "@/app/actions";
+import { ACCOUNT_TYPE_LABEL, amountOf, eventLabel, idOf } from "@/lib/ledger-labels";
 import { PAY_METHOD_LABEL } from "@/lib/order-rules";
-import type { LedgerEntry, LedgerTransaction, Member, Order, OrderHistory } from "@/lib/types";
+import type { AccountEntry, AccountLedger, LedgerEntry, LedgerTransaction, Member, Order, OrderHistory } from "@/lib/types";
 import { DirectionBadge } from "./DirectionBadge";
-import { won } from "./format";
+import { shortTime, won } from "./format";
 import { HistoryForm } from "./forms";
 import { StatusBadge } from "./StatusBadge";
 
-// 카드 클릭 시 상세 모달 본문. 보드가 이미 받은 데이터만으로 그린다 (추가 호출 없음).
+// 카드 클릭 시 상세 모달 본문. 보드가 이미 받은 데이터만으로 그린다.
+// 계정 모달만 예외: 잔액과 계정별 원장은 보드에 없으므로 열 때 server action 으로 불러온다.
 
 /** "2026-12-11T01:18:22.123456" 또는 "...Z" → "2026-12-11 01:18:22" (서버 시각 그대로, 모두 UTC) */
 function fullTime(value: string): string {
@@ -157,6 +159,7 @@ export function OrderDetail({
   transactions,
   onOpenTransaction,
   onOpenEntry,
+  onOpenAccount,
 }: {
   order: Order;
   histories: OrderHistory[];
@@ -166,6 +169,7 @@ export function OrderDetail({
   transactions: LedgerTransaction[];
   onOpenTransaction: (id: number) => void;
   onOpenEntry: (id: number) => void;
+  onOpenAccount: (id: number) => void;
 }) {
   // reference_id 가 order:{이 주문 번호} 인 원장 거래들의 분개 전부
   const entries = transactions
@@ -237,7 +241,12 @@ export function OrderDetail({
       )}
       <SectionTitle>분개 ({entries.length})</SectionTitle>
       {entries.length ? (
-        <EntriesTable entries={entries} onOpenEntry={onOpenEntry} onOpenTransaction={onOpenTransaction} />
+        <EntriesTable
+          entries={entries}
+          onOpenEntry={onOpenEntry}
+          onOpenTransaction={onOpenTransaction}
+          onOpenAccount={onOpenAccount}
+        />
       ) : (
         <Empty>분개가 없어요. 카드 결제완료 시 기록돼요.</Empty>
       )}
@@ -245,15 +254,17 @@ export function OrderDetail({
   );
 }
 
-/** 분개 표 (차변·대변 열 + 합계). onOpenTransaction 을 주면 원장 거래 열을 붙인다. */
+/** 분개 표 (차변·대변 열 + 합계). onOpenTransaction 을 주면 원장 거래 열을 붙인다. 계정을 누르면 계정 모달. */
 function EntriesTable({
   entries,
   onOpenEntry,
   onOpenTransaction,
+  onOpenAccount,
 }: {
   entries: LedgerEntry[];
   onOpenEntry: (id: number) => void;
   onOpenTransaction?: (id: number) => void;
+  onOpenAccount: (id: number) => void;
 }) {
   const sum = (d: LedgerEntry["direction"]) =>
     entries.filter((e) => e.direction === d).reduce((total, e) => total + e.amount, 0);
@@ -308,7 +319,16 @@ function EntriesTable({
                 </button>
               </td>
             )}
-            <td className="py-1.5 font-semibold">{e.accountName}</td>
+            <td className="py-1.5">
+              <button
+                type="button"
+                onClick={() => onOpenAccount(e.accountId)}
+                aria-label={`계정 ${e.accountName} 상세 보기`}
+                className={link}
+              >
+                {e.accountName}
+              </button>
+            </td>
             <td className="py-1.5 text-right font-mono whitespace-nowrap">
               {e.direction === "DEBIT" ? won(e.amount) : ""}
             </td>
@@ -354,6 +374,7 @@ export function TransactionDetail({
   onOpenOrder,
   onOpenHistory,
   onOpenEntry,
+  onOpenAccount,
 }: {
   tx: LedgerTransaction;
   order: Order | undefined;
@@ -361,6 +382,7 @@ export function TransactionDetail({
   onOpenOrder: (no: number) => void;
   onOpenHistory: (id: number) => void;
   onOpenEntry: (id: number) => void;
+  onOpenAccount: (id: number) => void;
 }) {
   return (
     <div>
@@ -386,7 +408,7 @@ export function TransactionDetail({
       </Rows>
 
       <SectionTitle>분개 ({tx.entries.length})</SectionTitle>
-      <EntriesTable entries={tx.entries} onOpenEntry={onOpenEntry} />
+      <EntriesTable entries={tx.entries} onOpenEntry={onOpenEntry} onOpenAccount={onOpenAccount} />
 
       <SectionTitle>근거</SectionTitle>
       <ul className="flex flex-col gap-2">
@@ -421,10 +443,12 @@ export function EntryDetail({
   entry,
   tx,
   onOpenTransaction,
+  onOpenAccount,
 }: {
   entry: LedgerEntry;
   tx: LedgerTransaction | undefined;
   onOpenTransaction: (id: number) => void;
+  onOpenAccount: (id: number) => void;
 }) {
   return (
     <div>
@@ -435,7 +459,16 @@ export function EntryDetail({
         <Row label="transaction_id" mono>
           #{entry.transactionId}
         </Row>
-        <Row label="account">{entry.accountName}</Row>
+        <Row label="account">
+          <button
+            type="button"
+            onClick={() => onOpenAccount(entry.accountId)}
+            aria-label={`계정 ${entry.accountName} 상세 보기`}
+            className="cursor-pointer text-left font-semibold underline decoration-2 underline-offset-2"
+          >
+            {entry.accountName}
+          </button>
+        </Row>
         <Row label="direction">
           <DirectionBadge direction={entry.direction} />
         </Row>
@@ -522,6 +555,159 @@ export function HistoryDetail({
             ))}
           </ul>
         </>
+      )}
+    </div>
+  );
+}
+
+type AccountLoad = { state: "loading" } | { state: "error"; message: string } | { state: "done"; data: AccountLedger };
+
+/**
+ * 계정 모달: 계정 정보, 전기된 잔액(ledger_balances), 계정별 원장(최근 분개).
+ * 잔액 열은 현재 잔액에서 최신 분개부터 거슬러 계산한 "그 분개 직후 잔액"이다.
+ * 원장 거래·주문은 보드에 불러온 것만 누를 수 있다.
+ */
+export function AccountDetail({
+  accountId,
+  isKnownTransaction,
+  isKnownOrder,
+  onOpenTransaction,
+  onOpenOrder,
+}: {
+  accountId: number;
+  isKnownTransaction: (id: number) => boolean;
+  isKnownOrder: (no: number) => boolean;
+  onOpenTransaction: (id: number) => void;
+  onOpenOrder: (no: number) => void;
+}) {
+  // 모달은 계정마다 key 로 새로 만들어지므로 마운트 때 한 번 불러오면 된다
+  const [load, setLoad] = useState<AccountLoad>({ state: "loading" });
+  useEffect(() => {
+    let alive = true;
+    loadAccountLedger(accountId).then((r) => {
+      if (alive) setLoad(r.ok ? { state: "done", data: r.data } : { state: "error", message: r.message });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [accountId]);
+
+  if (load.state === "loading") return <p className="text-sm font-semibold">불러오는 중…</p>;
+  if (load.state === "error") return <Empty>계정을 불러오지 못했어요. {load.message}</Empty>;
+
+  const { account, entries } = load.data;
+  const sign = (direction: string) => (direction === account.normalBalance ? 1 : -1);
+  // 최신 분개부터: 첫 줄 직후 잔액 = 현재 잔액, 다음 줄은 앞 줄 분개를 되돌린 값
+  const rows: (AccountEntry & { balanceAfter: number })[] = [];
+  let after = account.balance;
+  for (const e of entries.content) {
+    rows.push({ ...e, balanceAfter: after });
+    after -= sign(e.direction) * e.amount;
+  }
+  const link = "cursor-pointer text-left font-semibold underline decoration-2 underline-offset-2 font-mono";
+
+  return (
+    <div>
+      <Rows>
+        <Row label="계정">{account.accountName}</Row>
+        <Row label="종류">
+          {ACCOUNT_TYPE_LABEL[account.accountType] ?? account.accountType}{" "}
+          <span className="font-mono text-xs">{account.accountType}</span>
+        </Row>
+        <Row label="정상 잔액">
+          <DirectionBadge direction={account.normalBalance} />
+        </Row>
+        {account.ownerType === "MEMBER" && account.ownerId !== null && <Row label="회원">#{account.ownerId}</Row>}
+        <Row label="차변 합계" mono>
+          {won(account.debitTotal)}
+        </Row>
+        <Row label="대변 합계" mono>
+          {won(account.creditTotal)}
+        </Row>
+        <Row label="잔액" mono>
+          <span className="text-base font-bold">{won(account.balance)}</span>
+        </Row>
+        <Row label="마지막 전기" mono>
+          {fullTime(account.updatedAt)}
+        </Row>
+      </Rows>
+
+      <SectionTitle>
+        계정별 원장 ({entries.totalElements > rows.length ? `최근 ${rows.length} / ${entries.totalElements}` : rows.length})
+      </SectionTitle>
+      {rows.length === 0 ? (
+        <Empty>아직 전기된 분개가 없어요.</Empty>
+      ) : (
+        <table className="w-full border-[3px] border-nb-ink text-sm [&_td]:px-2 [&_th]:px-2 [&_th]:whitespace-nowrap">
+          <thead className="bg-nb-bg">
+            <tr className="border-b-[3px] border-nb-ink text-left">
+              <th scope="col" className="py-2">
+                일시
+              </th>
+              <th scope="col" className="py-2">
+                원장 거래
+              </th>
+              <th scope="col" className="py-2">
+                주문
+              </th>
+              <th scope="col" className="py-2 text-right">
+                차변
+              </th>
+              <th scope="col" className="py-2 text-right">
+                대변
+              </th>
+              <th scope="col" className="py-2 text-right">
+                잔액
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((e) => {
+              const orderNo = idOf(e.referenceId, "order");
+              return (
+                <tr key={e.entryId} className="border-b-2 border-nb-ink">
+                  <td className="py-1.5 font-mono text-xs whitespace-nowrap">{shortTime(e.effectiveAt)}</td>
+                  <td className="py-1.5">
+                    {isKnownTransaction(e.transactionId) ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenTransaction(e.transactionId)}
+                        aria-label={`원장 거래 #${e.transactionId} 상세 보기`}
+                        className={link}
+                      >
+                        #{e.transactionId}
+                      </button>
+                    ) : (
+                      <span className="font-mono">#{e.transactionId}</span>
+                    )}{" "}
+                    <span className="text-xs font-semibold">{eventLabel(e.eventType)}</span>
+                  </td>
+                  <td className="py-1.5">
+                    {orderNo !== null && isKnownOrder(orderNo) ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenOrder(orderNo)}
+                        aria-label={`주문 #${orderNo} 상세 보기`}
+                        className={link}
+                      >
+                        #{orderNo}
+                      </button>
+                    ) : (
+                      <span className="font-mono">{orderNo !== null ? `#${orderNo}` : e.referenceId}</span>
+                    )}
+                  </td>
+                  <td className="py-1.5 text-right font-mono whitespace-nowrap">
+                    {e.direction === "DEBIT" ? won(e.amount) : ""}
+                  </td>
+                  <td className="py-1.5 text-right font-mono whitespace-nowrap">
+                    {e.direction === "CREDIT" ? won(e.amount) : ""}
+                  </td>
+                  <td className="py-1.5 text-right font-mono font-bold whitespace-nowrap">{won(e.balanceAfter)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       )}
     </div>
   );

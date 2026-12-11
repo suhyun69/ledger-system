@@ -2,6 +2,7 @@ package com.example.ledger.query.api
 
 import com.example.ledger.query.application.LedgerQueryService
 import com.example.ledger.query.dto.AccountBalanceView
+import com.example.ledger.query.dto.AccountEntryView
 import com.example.ledger.query.dto.PageResponse
 import com.example.ledger.query.dto.TransactionView
 import io.swagger.v3.oas.annotations.Operation
@@ -32,7 +33,19 @@ class LedgerQueryController(
     fun getTransaction(@PathVariable transactionId: Long): TransactionView =
         ledgerQueryService.getTransaction(transactionId)
 
-    @Operation(summary = "계정별 잔액", description = "차변 합, 대변 합, 정상 잔액 방향 기준 잔액")
+    @Operation(summary = "계정별 잔액", description = "ledger_balances: 차변 합, 대변 합, 정상 잔액 방향 기준 잔액, 마지막 전기 시각")
     @GetMapping("/accounts")
     fun getAccounts(): List<AccountBalanceView> = ledgerQueryService.getAccountBalances()
+
+    @Operation(summary = "계정 단건", description = "계정 정보와 잔액. 없으면 404")
+    @GetMapping("/accounts/{accountId}")
+    fun getAccount(@PathVariable accountId: Long): AccountBalanceView = ledgerQueryService.getAccountBalance(accountId)
+
+    @Operation(summary = "계정별 원장", description = "한 계정의 분개(원장 거래 포함), 최신순. size 는 최대 100")
+    @GetMapping("/accounts/{accountId}/entries")
+    fun getAccountEntries(
+        @PathVariable accountId: Long,
+        @RequestParam(defaultValue = "0") page: Int,
+        @RequestParam(defaultValue = "20") size: Int,
+    ): PageResponse<AccountEntryView> = ledgerQueryService.getAccountEntries(accountId, page, size)
 }

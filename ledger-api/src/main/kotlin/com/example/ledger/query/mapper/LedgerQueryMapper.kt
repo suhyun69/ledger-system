@@ -1,6 +1,7 @@
 package com.example.ledger.query.mapper
 
 import com.example.ledger.query.dto.AccountBalanceView
+import com.example.ledger.query.dto.AccountEntryView
 import com.example.ledger.query.dto.EntryView
 import com.example.ledger.query.dto.TransactionRow
 import org.apache.ibatis.annotations.Mapper
@@ -26,4 +27,12 @@ interface LedgerQueryMapper {
         @Param("ownerType") ownerType: String? = null,
         @Param("ownerId") ownerId: Long? = null,
     ): List<AccountBalanceView>
+
+    fun findAccountEntries(
+        @Param("accountId") accountId: Long,
+        @Param("limit") limit: Int,
+        @Param("offset") offset: Long,
+    ): List<AccountEntryView>
+
+    fun countAccountEntries(@Param("accountId") accountId: Long): Long
 }

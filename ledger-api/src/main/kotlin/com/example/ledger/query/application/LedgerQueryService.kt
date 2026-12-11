@@ -1,9 +1,11 @@
 package com.example.ledger.query.application
 
 import com.example.ledger.command.domain.LedgerAccount
+import com.example.ledger.common.exception.AccountIdNotFoundException
 import com.example.ledger.common.exception.MemberAccountNotFoundException
 import com.example.ledger.common.exception.TransactionNotFoundException
 import com.example.ledger.query.dto.AccountBalanceView
+import com.example.ledger.query.dto.AccountEntryView
 import com.example.ledger.query.dto.PageResponse
 import com.example.ledger.query.dto.TransactionView
 import com.example.ledger.query.mapper.LedgerQueryMapper
@@ -35,7 +37,20 @@ class LedgerQueryService(private val mapper: LedgerQueryMapper) {
     fun getAccountBalances(): List<AccountBalanceView> = mapper.findAccountBalances()
 
     fun getAccountBalance(accountId: Long): AccountBalanceView =
-        mapper.findAccountBalances(accountId = accountId).single()
+        mapper.findAccountBalances(accountId = accountId).singleOrNull() ?: throw AccountIdNotFoundException(accountId)
+
+    /** 계정별 원장 (분개 최신순). 없는 계정이면 404 */
+    fun getAccountEntries(accountId: Long, page: Int, size: Int): PageResponse<AccountEntryView> {
+        getAccountBalance(accountId)
+        val safePage = page.coerceAtLeast(0)
+        val safeSize = size.coerceIn(1, MAX_PAGE_SIZE)
+        return PageResponse(
+            content = mapper.findAccountEntries(accountId, safeSize, safePage.toLong() * safeSize),
+            page = safePage,
+            size = safeSize,
+            totalElements = mapper.countAccountEntries(accountId),
+        )
+    }
 
     fun getMemberAccount(memberId: Long): AccountBalanceView =
         mapper.findAccountBalances(ownerType = LedgerAccount.OWNER_MEMBER, ownerId = memberId).singleOrNull()

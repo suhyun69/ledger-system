@@ -75,21 +75,40 @@ order-api 가 `PAID`·`PREPARING` → `CANCELLED` 이력 커밋 뒤 결제수단
 | BANK_TRANSFER | `BANK_TRANSFER_PAYMENT_CANCELLED` | `2100 주문결제보관금` | 구매자 `회원 예치금` |
 
 - 카드·휴대폰은 승인 취소라 받을 돈(미수금)이 없어진다: 결제완료의 역분개.
-- 계좌이체는 이미 이체된 돈이라 미수금을 줄이지 않고, 구매자에게 돌려줄 돈(환불 미지급금)을 구매자의 회원 예치금으로 잡는다. `buyerId` 가 없으면 `400`.
+- 계좌이체는 이미 이체된 돈이라 미수금을 줄이지 않고, 환불금을 구매자의 회원 예치금으로 넣는다. `buyerId` 가 없으면 `400`.
+  환불금은 송금하지 않는다. 예치금은 회원이 그대로 가지며, 나중에 결제에 쓰거나 출금 요청할 수 있게 할 예정이다 (지금은 없음).
   구매자 계정이 없으면 판매자 계정처럼 분개 전에 만든다. 회원 예치금은 판매 대금과 환불을 함께 쌓는 회원당 하나의 부채 계정이다.
 
-## 2. 스키마 (`V1__create_ledger.sql` ~ `V4__member_deposit_rename.sql`)
+## 1-5. 전기 (Posting): 계정별 잔액
+
+거래·분개 INSERT 와 **같은 트랜잭션**에서 `ledger_balances` 를 갱신한다 (`LedgerCommandService.postToBalances`).
+
+1. 분개를 계정별로 합친다 (`BalanceDelta.of`: 한 거래에 같은 계정이 여러 번 나와도 계정당 한 번 갱신).
+2. `account_id` 오름차순으로 원자적 UPDATE:
+   `debit_total += 차변, credit_total += 대변, balance += (정상 잔액 방향 기준 증감), version += 1, updated_at = NOW()`
+3. 갱신된 행이 0개(잔액 행 없음)면 `BalanceNotFoundException` → 거래·분개까지 롤백, `500`.
+
+- 동시성: 낙관적 잠금이 아니라 UPDATE 의 행 잠금으로 줄을 세운다. `2100` 처럼 거의 모든 거래가 쓰는 계정에서 충돌·재시도가 없다.
+  모든 거래가 같은 순서(`account_id` 오름차순)로 잠그므로 교착 상태가 생기지 않는다. `version` 은 잔액이 바뀐 횟수다.
+- 멱등: 같은 이벤트는 거래를 기록하지 않으므로 전기도 하지 않는다.
+- 잔액 행은 계정과 같이 만든다: 시스템 계정은 V5 마이그레이션, 회원 계정은 `MemberAccountService` 가 계정 INSERT 와 같은 트랜잭션에서.
+- 잔액 조회(`/accounts`, `/accounts/{id}`, `/accounts/members/{id}`)는 분개를 다시 더하지 않고 `ledger_balances` 를 읽는다.
+- 잔액과 분개 합계가 어긋났는지 맞춰 보는 배치는 아직 없다 (통합 테스트가 매번 전체 계정을 대조한다).
+
+## 2. 스키마 (`V1__create_ledger.sql` ~ `V5__create_ledger_balances.sql`)
 
 - V2: `ledger_accounts.owner_type`, `owner_id` 추가 (둘 다 있거나 둘 다 없음, 쌍으로 유니크), 시퀀스 `member_account_code_seq START 10000`,
   2100 이름을 `주문결제보관금` 으로, `4100 판매수수료 수익 (REVENUE, CREDIT)` 추가.
 - V3: 자산 계정 `1100 보통예금`, `1120 계좌이체 미수금`, `1130 휴대폰 결제 미수금`, `1140 선불충전금 관리 자산` (모두 ASSET, DEBIT). 1100·1140 은 아직 쓰는 이벤트가 없다.
 - V4: 회원 계정 이름을 `판매자 예치금 (회원 #N)` 에서 `회원 예치금 (회원 #N)` 으로 (판매 대금과 환불을 함께 쌓는다).
+- V5: `ledger_balances (account_id PK·FK, debit_total, credit_total, balance, version, updated_at)`. 기존 계정은 지금까지의 분개 합으로 채운다 (version = 반영된 분개 수).
 
 - `ledger_accounts`: 계정과목. `account_code` 유니크, `account_type`(ASSET/LIABILITY/REVENUE/EXPENSE/EQUITY), `normal_balance`(DEBIT/CREDIT), `currency`(기본 KRW).
   마이그레이션에서 `1111 카드 매출채권(ASSET, DEBIT)`, `2100 주문결제보관금(LIABILITY, CREDIT)` 을 넣는다. 분개 규칙은 `account_code` 로 계정을 찾는다.
 - `ledger_transactions`: `UNIQUE (event_type, event_id)`. `reference_id` 조회용 인덱스 추가.
 - `ledger_entries`: `amount > 0`, `direction IN ('DEBIT','CREDIT')`, 거래·계정 FK.
-- 세 테이블 모두 INSERT 만 한다. 정정은 반대 분개를 새 거래로 기록하는 방식이다 (아직 해당 이벤트 없음).
+- 세 테이블 모두 INSERT 만 한다. 되돌릴 때는 반대 분개를 새 거래로 기록한다 (예: 카드·휴대폰 결제 후 취소).
+  UPDATE 하는 테이블은 전기로 갱신하는 `ledger_balances` 하나다.
 
 ## 3. 멱등성
 
@@ -115,7 +134,9 @@ order-api 가 `PAID`·`PREPARING` → `CANCELLED` 이력 커밋 뒤 결제수단
 | POST | `/api/v1/ledger/transactions` | 원장 기록. 처음 `201`, 같은 이벤트 `200`, 모르는 eventType·검증 실패 `400`. 응답은 분개 포함 거래 |
 | GET | `/api/v1/ledger/transactions?referenceId=&page=&size=` | 거래 목록 (분개 포함, 최신순, size 최대 100) |
 | GET | `/api/v1/ledger/transactions/{transactionId}` | 거래 단건, 없으면 `404` |
-| GET | `/api/v1/ledger/accounts` | 계정별 차변 합, 대변 합, 잔액 (정상 잔액 방향 기준) |
+| GET | `/api/v1/ledger/accounts` | 계정별 차변 합, 대변 합, 잔액 (정상 잔액 방향 기준), 마지막 전기 시각 (`ledger_balances`) |
+| GET | `/api/v1/ledger/accounts/{accountId}` | 계정 단건과 잔액, 없으면 `404` |
+| GET | `/api/v1/ledger/accounts/{accountId}/entries` | 계정별 원장: 분개와 원장 거래(event_type, reference_id, effective_at), 최신순, `size` 최대 100 |
 | PUT | `/api/v1/ledger/accounts/members/{memberId}` | 회원 계정 생성. 처음 `201`, 이미 있으면 `200` |
 | GET | `/api/v1/ledger/accounts/members/{memberId}` | 회원 계정과 잔액, 없으면 `404` |
 

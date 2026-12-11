@@ -39,7 +39,10 @@ data class TransactionView(
     }
 }
 
-/** 계정 잔액. balance 는 계정의 정상 잔액 방향 기준 (DEBIT 계정 = 차변 - 대변, CREDIT 계정 = 대변 - 차변). */
+/**
+ * 계정 잔액 (ledger_balances). balance 는 계정의 정상 잔액 방향 기준 (DEBIT 계정 = 차변 - 대변, CREDIT 계정 = 대변 - 차변).
+ * updatedAt 은 마지막 전기 시각 (분개가 없으면 잔액 행을 만든 시각).
+ */
 data class AccountBalanceView(
     val accountId: Long,
     val accountCode: String,
@@ -53,4 +56,17 @@ data class AccountBalanceView(
     val debitTotal: Long,
     val creditTotal: Long,
     val balance: Long,
+    val updatedAt: OffsetDateTime,
+)
+
+/** 계정별 원장: 한 계정의 분개와 그 분개가 속한 원장 거래 */
+data class AccountEntryView(
+    val entryId: Long,
+    val transactionId: Long,
+    val eventType: String,
+    val referenceId: String,
+    val effectiveAt: OffsetDateTime,
+    val direction: Direction,
+    val amount: Long,
+    val createdAt: OffsetDateTime,
 )

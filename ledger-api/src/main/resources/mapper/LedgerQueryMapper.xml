@@ -40,6 +40,20 @@
             <arg column="debit_total" javaType="_long" name="debitTotal"/>
             <arg column="credit_total" javaType="_long" name="creditTotal"/>
             <arg column="balance" javaType="_long" name="balance"/>
+            <arg column="updated_at" javaType="java.time.OffsetDateTime" name="updatedAt"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="accountEntryView" type="com.example.ledger.query.dto.AccountEntryView">
+        <constructor>
+            <idArg column="entry_id" javaType="_long" name="entryId"/>
+            <arg column="transaction_id" javaType="_long" name="transactionId"/>
+            <arg column="event_type" javaType="string" name="eventType"/>
+            <arg column="reference_id" javaType="string" name="referenceId"/>
+            <arg column="effective_at" javaType="java.time.OffsetDateTime" name="effectiveAt"/>
+            <arg column="direction" javaType="com.example.ledger.command.domain.Direction" name="direction"/>
+            <arg column="amount" javaType="_long" name="amount"/>
+            <arg column="created_at" javaType="java.time.OffsetDateTime" name="createdAt"/>
         </constructor>
     </resultMap>
 
@@ -80,22 +94,31 @@
         ORDER BY e.transaction_id, e.entry_id
     </select>
 
+    <!-- 잔액은 ledger_balances 에서 읽는다 (전기 때 갱신). 분개를 다시 더하지 않는다. -->
     <select id="findAccountBalances" resultMap="accountBalanceView">
         SELECT a.account_id, a.account_code, a.account_name, a.account_type, a.normal_balance, a.currency,
                a.owner_type, a.owner_id,
-               COALESCE(SUM(e.amount) FILTER (WHERE e.direction = 'DEBIT'), 0)  AS debit_total,
-               COALESCE(SUM(e.amount) FILTER (WHERE e.direction = 'CREDIT'), 0) AS credit_total,
-               CASE a.normal_balance
-                   WHEN 'DEBIT'  THEN COALESCE(SUM(CASE e.direction WHEN 'DEBIT' THEN e.amount ELSE -e.amount END), 0)
-                   ELSE               COALESCE(SUM(CASE e.direction WHEN 'CREDIT' THEN e.amount ELSE -e.amount END), 0)
-               END AS balance
+               b.debit_total, b.credit_total, b.balance, b.updated_at
         FROM ledger_accounts a
-        LEFT JOIN ledger_entries e ON e.account_id = a.account_id
+        JOIN ledger_balances b ON b.account_id = a.account_id
         <where>
             <if test="accountId != null">a.account_id = #{accountId}</if>
             <if test="ownerType != null">AND a.owner_type = #{ownerType} AND a.owner_id = #{ownerId}</if>
         </where>
-        GROUP BY a.account_id
         ORDER BY a.owner_type IS NOT NULL, length(a.account_code), a.account_code
+    </select>
+
+    <!-- 계정별 원장, 최신순 (idx_entries_account: account_id, entry_id) -->
+    <select id="findAccountEntries" resultMap="accountEntryView">
+        SELECT e.entry_id, e.transaction_id, t.event_type, t.reference_id, t.effective_at, e.direction, e.amount, e.created_at
+        FROM ledger_entries e
+        JOIN ledger_transactions t ON t.transaction_id = e.transaction_id
+        WHERE e.account_id = #{accountId}
+        ORDER BY e.entry_id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countAccountEntries" resultType="_long">
+        SELECT COUNT(*) FROM ledger_entries WHERE account_id = #{accountId}
     </select>
 </mapper>

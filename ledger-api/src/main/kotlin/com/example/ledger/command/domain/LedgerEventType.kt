@@ -1,6 +1,6 @@
 package com.example.ledger.command.domain
 
-/** 분개가 쓰는 계정: 시스템 계정(코드) 또는 회원 계정(회원 예치금: 판매 대금, 환불). */
+/** 분개가 쓰는 계정: 시스템 계정(코드) 또는 회원 계정(회원 예치금: 판매 대금, 환불금. 회원이 그대로 가진다). */
 sealed interface AccountRef {
     data class System(val code: String) : AccountRef
     data class Member(val memberId: Long) : AccountRef
@@ -55,7 +55,7 @@ enum class LedgerEventType {
     },
 
     /**
-     * 계좌이체 결제 후 취소: 이체된 돈은 되돌릴 수 없으니 구매자에게 돌려줄 돈(환불 미지급금)으로 잡는다.
+     * 계좌이체 결제 후 취소: 이체된 돈은 송금으로 돌려주지 않고 구매자의 회원 예치금으로 넣는다 (회원이 그대로 가진다).
      * 주문결제보관금(2100) 차변 / 회원 예치금(구매자 회원 계정) 대변, 결제 총액
      */
     BANK_TRANSFER_PAYMENT_CANCELLED {

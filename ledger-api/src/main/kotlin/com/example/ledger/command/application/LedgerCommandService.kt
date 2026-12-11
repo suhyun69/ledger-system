@@ -1,8 +1,10 @@
 package com.example.ledger.command.application
 
 import com.example.ledger.command.domain.AccountRef
+import com.example.ledger.command.domain.BalanceDelta
 import com.example.ledger.command.domain.Direction
 import com.example.ledger.command.domain.LedgerAccountRepository
+import com.example.ledger.command.domain.LedgerBalanceRepository
 import com.example.ledger.command.domain.LedgerEntry
 import com.example.ledger.command.domain.LedgerEntryRepository
 import com.example.ledger.command.domain.LedgerEventType
@@ -11,6 +13,7 @@ import com.example.ledger.command.domain.LedgerTransactionRepository
 import com.example.ledger.command.domain.Posting
 import com.example.ledger.command.domain.PostingInput
 import com.example.ledger.common.exception.AccountNotFoundException
+import com.example.ledger.common.exception.BalanceNotFoundException
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
@@ -29,7 +32,8 @@ data class PostCommand(
 data class PostResult(val transactionId: Long, val created: Boolean)
 
 /**
- * 원장 쓰기. ledger_transactions 1건과 ledger_entries(분개) 여러 건을 하나의 트랜잭션으로 기록한다.
+ * 원장 쓰기. ledger_transactions 1건과 ledger_entries(분개) 여러 건을 기록하고,
+ * 같은 트랜잭션에서 계정별 잔액(ledger_balances)에 전기한다. 셋 중 하나라도 실패하면 모두 롤백된다.
  * (event_type, event_id) 가 유니크라 같은 이벤트를 다시 받아도 한 번만 기록된다 (재시도 안전).
  */
 @Service
@@ -37,6 +41,7 @@ class LedgerCommandService(
     private val accountRepository: LedgerAccountRepository,
     private val transactionRepository: LedgerTransactionRepository,
     private val entryRepository: LedgerEntryRepository,
+    private val balanceRepository: LedgerBalanceRepository,
     private val transactionTemplate: TransactionTemplate,
     private val metrics: LedgerMetrics,
     private val memberAccountService: MemberAccountService,
@@ -84,16 +89,27 @@ class LedgerCommandService(
             ),
         )
         val transactionId = transaction.transactionId!!
-        postings.forEach { posting ->
+        val resolved = postings.map { posting ->
             val accountId = when (val ref = posting.account) {
                 is AccountRef.System ->
                     accountRepository.findByAccountCode(ref.code)?.accountId ?: throw AccountNotFoundException(ref.code)
                 is AccountRef.Member -> memberAccounts.getValue(ref.memberId)
             }
             entryRepository.save(LedgerEntry(transactionId, accountId, posting.direction, posting.amount))
+            accountId to posting
         }
         entryRepository.flush()
+        postToBalances(resolved)
         return transactionId
+    }
+
+    /** 전기: 계정별로 합친 금액을 account_id 순서로 잔액에 더한다 (같은 순서로 잠가 교착 상태를 피한다). */
+    private fun postToBalances(entries: List<Pair<Long, Posting>>) {
+        BalanceDelta.of(entries).forEach { delta ->
+            if (balanceRepository.post(delta.accountId, delta.debit, delta.credit) == 0) {
+                throw BalanceNotFoundException(delta.accountId)
+            }
+        }
     }
 
     private fun duplicate(eventType: String, eventId: String, transactionId: Long): PostResult {

@@ -1,9 +1,9 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { changeOrderStatus, createOrder, GatewayError, joinMember } from "@/lib/gateway";
+import { changeOrderStatus, createOrder, GatewayError, getAccountLedger, joinMember } from "@/lib/gateway";
 import { STATUS_LABEL } from "@/lib/order-rules";
-import type { ActionState, OrderStatus } from "@/lib/types";
+import type { AccountLedger, ActionState, OrderStatus } from "@/lib/types";
 
 // 로컬 개발용 대시보드. 인증은 없고, 구매자/판매자 규칙은 order-api 가 판단한다. 여기서는 입력만 확인한다.
 
@@ -73,3 +73,17 @@ export async function addHistory(prev: ActionState, form: FormData): Promise<Act
     return fail(prev, errorMessage(e));
   }
 }
+
+/** 계정 모달: 계정·잔액과 최근 분개. 읽기 전용이라 보드를 다시 그리지 않는다. */
+export async function loadAccountLedger(
+  accountId: number,
+): Promise<{ ok: true; data: AccountLedger } | { ok: false; message: string }> {
+  if (!Number.isSafeInteger(accountId) || accountId <= 0) return { ok: false, message: "계정 id 가 올바르지 않습니다." };
+  try {
+    return { ok: true, data: await getAccountLedger(accountId, ACCOUNT_ENTRIES_SIZE) };
+  } catch (e) {
+    return { ok: false, message: errorMessage(e) };
+  }
+}
+
+const ACCOUNT_ENTRIES_SIZE = 50;

@@ -79,6 +79,38 @@ export type LedgerTransaction = {
   entries: LedgerEntry[];
 };
 
+/** 계정과 잔액 (ledger_accounts + ledger_balances). balance 는 정상 잔액 방향 기준 */
+export type LedgerAccount = {
+  accountId: number;
+  accountCode: string;
+  accountName: string;
+  accountType: string;
+  normalBalance: Direction;
+  currency: string;
+  /** 회원 계정이면 MEMBER */
+  ownerType: string | null;
+  ownerId: number | null;
+  debitTotal: number;
+  creditTotal: number;
+  balance: number;
+  /** 마지막 전기 시각 */
+  updatedAt: string;
+};
+
+/** 계정별 원장 한 줄 (분개 + 원장 거래) */
+export type AccountEntry = {
+  entryId: number;
+  transactionId: number;
+  eventType: string;
+  referenceId: string;
+  effectiveAt: string;
+  direction: Direction;
+  amount: number;
+  createdAt: string;
+};
+
+export type AccountLedger = { account: LedgerAccount; entries: Page<AccountEntry> };
+
 export type BoardData = {
   members: Page<Member>;
   orders: Page<Order>;
