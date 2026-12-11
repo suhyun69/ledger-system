@@ -20,5 +20,10 @@ interface LedgerQueryMapper {
 
     fun findEntries(@Param("transactionIds") transactionIds: List<Long>): List<EntryView>
 
-    fun findAccountBalances(): List<AccountBalanceView>
+    /** 조건 없이 부르면 전체. accountId 또는 (ownerType, ownerId) 로 한 계정만 거를 수 있다. */
+    fun findAccountBalances(
+        @Param("accountId") accountId: Long? = null,
+        @Param("ownerType") ownerType: String? = null,
+        @Param("ownerId") ownerId: Long? = null,
+    ): List<AccountBalanceView>
 }

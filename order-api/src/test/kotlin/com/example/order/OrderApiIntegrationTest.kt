@@ -246,6 +246,27 @@ class OrderApiIntegrationTest(
                 (history["created_at"] as java.sql.Timestamp).toLocalDateTime()
         }
 
+        test("카드 주문을 구매확정하면 구매확정 이력 id·판매자·수수료로 PURCHASE_CONFIRMED 를 요청한다") {
+            val orderNo = createdOrderNo()
+            change(orderNo, buyer, "PAID").andExpect { status { isOk() } }
+            change(orderNo, seller, "PREPARING").andExpect { status { isOk() } }
+            change(orderNo, seller, "SHIPPING").andExpect { status { isOk() } }
+            change(orderNo, seller, "DELIVERED").andExpect { status { isOk() } }
+            change(orderNo, buyer, "CONFIRMED").andExpect { status { isOk() } }
+
+            val historyId = jdbcTemplate.queryForObject(
+                "SELECT id FROM order_histories WHERE order_no = ? AND to_status = 'CONFIRMED'", Long::class.java, orderNo,
+            )
+            val sent = stub.ledgerRequests().map { jsonMapper.readTree(it) }
+            sent.map { it["eventType"].asString() } shouldBe listOf("CREDIT_CARD_PAYMENT_COMPLETED", "PURCHASE_CONFIRMED")
+            val confirmed = sent[1]
+            confirmed["eventId"].asString() shouldBe "order_history:$historyId"
+            confirmed["referenceId"].asString() shouldBe "order:$orderNo"
+            confirmed["amount"].asLong() shouldBe 10_000
+            confirmed["fee"].asLong() shouldBe 1_000
+            confirmed["sellerId"].asLong() shouldBe seller
+        }
+
         test("카드가 아닌 결제수단, PAID 가 아닌 상태 변경은 요청하지 않는다") {
             val body = mockMvc.post("/api/v1/orders") {
                 header(MEMBER_ID_HEADER, buyer)

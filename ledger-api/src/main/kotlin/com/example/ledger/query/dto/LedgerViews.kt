@@ -47,6 +47,9 @@ data class AccountBalanceView(
     val accountType: String,
     val normalBalance: Direction,
     val currency: String,
+    /** 회원 계정이면 MEMBER, 시스템 계정이면 null */
+    val ownerType: String?,
+    val ownerId: Long?,
     val debitTotal: Long,
     val creditTotal: Long,
     val balance: Long,

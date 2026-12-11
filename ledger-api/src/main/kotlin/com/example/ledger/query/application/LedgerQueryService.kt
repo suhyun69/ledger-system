@@ -1,5 +1,7 @@
 package com.example.ledger.query.application
 
+import com.example.ledger.command.domain.LedgerAccount
+import com.example.ledger.common.exception.MemberAccountNotFoundException
 import com.example.ledger.common.exception.TransactionNotFoundException
 import com.example.ledger.query.dto.AccountBalanceView
 import com.example.ledger.query.dto.PageResponse
@@ -31,6 +33,13 @@ class LedgerQueryService(private val mapper: LedgerQueryMapper) {
     }
 
     fun getAccountBalances(): List<AccountBalanceView> = mapper.findAccountBalances()
+
+    fun getAccountBalance(accountId: Long): AccountBalanceView =
+        mapper.findAccountBalances(accountId = accountId).single()
+
+    fun getMemberAccount(memberId: Long): AccountBalanceView =
+        mapper.findAccountBalances(ownerType = LedgerAccount.OWNER_MEMBER, ownerId = memberId).singleOrNull()
+            ?: throw MemberAccountNotFoundException(memberId)
 
     companion object {
         const val MAX_PAGE_SIZE = 100

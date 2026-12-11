@@ -1,30 +1,56 @@
 package com.example.ledger.command
 
+import com.example.ledger.command.domain.AccountRef
 import com.example.ledger.command.domain.Direction
 import com.example.ledger.command.domain.LedgerEventType
 import com.example.ledger.command.domain.Posting
+import com.example.ledger.command.domain.PostingInput
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 
 class LedgerEventTypeTest : FunSpec({
 
     test("신용카드 결제완료: 1111 차변 / 2100 대변, 같은 금액") {
-        LedgerEventType.CREDIT_CARD_PAYMENT_COMPLETED.postings(10_000) shouldBe listOf(
-            Posting("1111", Direction.DEBIT, 10_000),
-            Posting("2100", Direction.CREDIT, 10_000),
+        LedgerEventType.CREDIT_CARD_PAYMENT_COMPLETED.postings(PostingInput(10_000)) shouldBe listOf(
+            Posting(AccountRef.System("1111"), Direction.DEBIT, 10_000),
+            Posting(AccountRef.System("2100"), Direction.CREDIT, 10_000),
         )
     }
 
+    test("구매확정: 2100 차변 총액 / 판매자 예치금 대변 총액-수수료, 4100 대변 수수료") {
+        LedgerEventType.PURCHASE_CONFIRMED.postings(PostingInput(10_000, fee = 1_000, sellerId = 3)) shouldBe listOf(
+            Posting(AccountRef.System("2100"), Direction.DEBIT, 10_000),
+            Posting(AccountRef.Member(3), Direction.CREDIT, 9_000),
+            Posting(AccountRef.System("4100"), Direction.CREDIT, 1_000),
+        )
+    }
+
+    test("구매확정 수수료 0원이면 수수료 분개를 생략한다") {
+        LedgerEventType.PURCHASE_CONFIRMED.postings(PostingInput(5, fee = 0, sellerId = 3)).size shouldBe 2
+    }
+
+    test("구매확정 입력 검사: sellerId·fee 필수, 0 <= fee < amount") {
+        val type = LedgerEventType.PURCHASE_CONFIRMED
+        type.validate(PostingInput(10_000, fee = 1_000)).shouldNotBeNull()
+        type.validate(PostingInput(10_000, sellerId = 3)).shouldNotBeNull()
+        type.validate(PostingInput(10_000, fee = 10_000, sellerId = 3)).shouldNotBeNull()
+        type.validate(PostingInput(10_000, fee = -1, sellerId = 3)).shouldNotBeNull()
+        type.validate(PostingInput(10_000, fee = 1_000, sellerId = 3)).shouldBeNull()
+    }
+
     test("모든 이벤트의 분개는 차변 합 = 대변 합") {
+        val input = PostingInput(12_345, fee = 1_234, sellerId = 1)
         LedgerEventType.entries.forEach { type ->
-            val postings = type.postings(12_345)
+            val postings = type.postings(input)
             postings.filter { it.direction == Direction.DEBIT }.sumOf { it.amount } shouldBe
                 postings.filter { it.direction == Direction.CREDIT }.sumOf { it.amount }
         }
     }
 
     test("문자열 → 이벤트 타입. 모르는 값은 null") {
-        LedgerEventType.from("CREDIT_CARD_PAYMENT_COMPLETED") shouldBe LedgerEventType.CREDIT_CARD_PAYMENT_COMPLETED
+        LedgerEventType.from("PURCHASE_CONFIRMED") shouldBe LedgerEventType.PURCHASE_CONFIRMED
         LedgerEventType.from("credit_card_payment_completed") shouldBe null
     }
 })

@@ -14,7 +14,7 @@ member-api, order-api 와 같은 구조다 (Spring MVC, CQRS: 쓰기 JPA / 읽�
                 "referenceId":"order:8","effectiveAt":<이력 created_at>,"amount":<totalAmount>}
   ledger-api [트랜잭션] ledger_transactions 1건 + ledger_entries 2건
                1111 카드 매출채권  DEBIT  25,000
-               2100 판매 예수금    CREDIT 25,000
+               2100 주문결제보관금    CREDIT 25,000
 ```
 
 | 필드 | 값 |
@@ -29,10 +29,39 @@ member-api, order-api 와 같은 구조다 (Spring MVC, CQRS: 쓰기 JPA / 읽�
 계정과 차변·대변은 **ledger 가 정한다** (`LedgerEventType` 의 분개 규칙). 호출하는 서비스는 이벤트와 금액만 보낸다.
 새 이벤트를 추가할 때는 `LedgerEventType` 에 규칙을 하나 더하면 되고, 모든 규칙은 차변 합 = 대변 합이어야 한다(기록 전에 검사).
 
-## 2. 스키마 (`V1__create_ledger.sql`)
+## 1-2. 흐름: 회원 가입 → 회원 계정
+
+```
+POST /api/v1/members/join ─→ member-api [트랜잭션] member INSERT, MemberJoinedEvent 발행
+  [커밋 뒤, 같은 스레드] LedgerAccountListener → PUT lb://ledger-service/api/v1/ledger/accounts/members/{memberId}
+  ledger-api: 판매자 예치금 계정 (LIABILITY, normal_balance CREDIT, account_code 10000 부터 순번, owner_type=MEMBER, owner_id=회원 id)
+```
+
+- 회원당 하나 (`UNIQUE (owner_type, owner_id)`). 이미 있으면 `200` 으로 기존 계정을 돌려주므로 재시도·재전송이 안전하다.
+- 실패해도 가입은 `201` (WARN 로그, `member_ledger_account_total{result="failure"}`). member-api 도 order-api 와 같은 Feign 재시도·서킷브레이커를 쓴다.
+- 가입 때 실패했거나 이 기능 전에 가입한 회원은 구매확정 때 ledger-api 가 판매자 계정을 만든다.
+  분개 트랜잭션에 앞서 자기 트랜잭션에서 만든다 (동시에 만들다 유니크에 걸려도 분개까지 실패하지 않게).
+
+## 1-3. 흐름: 구매확정 (카드 주문)
+
+order-api 가 CONFIRMED 이력 커밋 뒤 `PURCHASE_CONFIRMED` 를 보낸다: `event_id=order_history:{구매확정 이력 id}`, `reference_id=order:{no}`, `amount=totalAmount`, `fee`, `sellerId`.
+
+```
+2100 주문결제보관금          DEBIT   30,000   (결제완료 때 쌓인 금액을 뺀다)
+10001 판매자 예치금(회원 #6) CREDIT  27,000   (총액 - 수수료)
+4100 판매수수료 수익         CREDIT   3,000   (수수료. 0원이면 이 줄은 생략)
+```
+
+- `sellerId`, `fee` 가 없거나 `fee` 가 0 미만·총액 이상이면 `400`.
+- 카드 주문만 보낸다. 다른 결제수단은 결제완료 분개가 없어 구매확정 분개를 남기면 주문결제보관금이 음수가 된다.
+
+## 2. 스키마 (`V1__create_ledger.sql`, `V2__member_accounts_and_purchase_confirm.sql`)
+
+- V2: `ledger_accounts.owner_type`, `owner_id` 추가 (둘 다 있거나 둘 다 없음, 쌍으로 유니크), 시퀀스 `member_account_code_seq START 10000`,
+  2100 이름을 `주문결제보관금` 으로, `4100 판매수수료 수익 (REVENUE, CREDIT)` 추가.
 
 - `ledger_accounts`: 계정과목. `account_code` 유니크, `account_type`(ASSET/LIABILITY/REVENUE/EXPENSE/EQUITY), `normal_balance`(DEBIT/CREDIT), `currency`(기본 KRW).
-  마이그레이션에서 `1111 카드 매출채권(ASSET, DEBIT)`, `2100 판매 예수금(LIABILITY, CREDIT)` 을 넣는다. 분개 규칙은 `account_code` 로 계정을 찾는다.
+  마이그레이션에서 `1111 카드 매출채권(ASSET, DEBIT)`, `2100 주문결제보관금(LIABILITY, CREDIT)` 을 넣는다. 분개 규칙은 `account_code` 로 계정을 찾는다.
 - `ledger_transactions`: `UNIQUE (event_type, event_id)`. `reference_id` 조회용 인덱스 추가.
 - `ledger_entries`: `amount > 0`, `direction IN ('DEBIT','CREDIT')`, 거래·계정 FK.
 - 세 테이블 모두 INSERT 만 한다. 정정은 반대 분개를 새 거래로 기록하는 방식이다 (아직 해당 이벤트 없음).
@@ -62,6 +91,8 @@ member-api, order-api 와 같은 구조다 (Spring MVC, CQRS: 쓰기 JPA / 읽�
 | GET | `/api/v1/ledger/transactions?referenceId=&page=&size=` | 거래 목록 (분개 포함, 최신순, size 최대 100) |
 | GET | `/api/v1/ledger/transactions/{transactionId}` | 거래 단건, 없으면 `404` |
 | GET | `/api/v1/ledger/accounts` | 계정별 차변 합, 대변 합, 잔액 (정상 잔액 방향 기준) |
+| PUT | `/api/v1/ledger/accounts/members/{memberId}` | 회원 계정 생성. 처음 `201`, 이미 있으면 `200` |
+| GET | `/api/v1/ledger/accounts/members/{memberId}` | 회원 계정과 잔액, 없으면 `404` |
 
 gateway 는 `/api/v1/ledger/**` 를 `lb://ledger-service` 로 보내고, Swagger UI 에 `ledger` 정의(`/ledger/v3/api-docs`)를 추가했다.
 인증은 없다 (member·order 와 같음). 원장 기록 API 도 gateway 로 열려 있으니 운영에서는 내부 호출만 허용하도록 막아야 한다.

@@ -44,6 +44,11 @@ dependencies {
     implementation("org.springframework.cloud:spring-cloud-starter-config")
     implementation("org.springframework.cloud:spring-cloud-starter-bus-kafka")
 
+    // ledger-api 연동 (가입 시 회원 계정 생성): Feign + LoadBalancer(Consul) + 서킷브레이커(Resilience4j)
+    implementation("org.springframework.cloud:spring-cloud-starter-openfeign")
+    implementation("org.springframework.cloud:spring-cloud-starter-loadbalancer")
+    implementation("org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j")
+
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-api:3.2.1") // UI 없이 /v3/api-docs 만
 
     // 관측성
@@ -64,6 +69,7 @@ dependencies {
     testImplementation("io.kotest:kotest-assertions-core:6.2.7")
     testImplementation("io.kotest:kotest-extensions-spring:6.2.7")
     testImplementation("io.mockk:mockk:1.14.13")
+    testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

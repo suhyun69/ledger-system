@@ -1,6 +1,7 @@
 package com.example.member.command
 
 import com.example.member.command.application.MemberCommandService
+import com.example.member.command.application.MemberJoinedEvent
 import com.example.member.command.application.MemberMetrics
 import com.example.member.command.domain.Member
 import com.example.member.command.domain.MemberRepository
@@ -14,6 +15,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 
@@ -21,9 +23,10 @@ class MemberCommandServiceTest : FunSpec({
 
     val repository = mockk<MemberRepository>()
     val registry = SimpleMeterRegistry()
-    val service = MemberCommandService(repository, MemberMetrics(registry))
+    val eventPublisher = mockk<ApplicationEventPublisher>(relaxed = true)
+    val service = MemberCommandService(repository, MemberMetrics(registry), eventPublisher)
 
-    beforeTest { clearMocks(repository) }
+    beforeTest { clearMocks(repository, eventPublisher) }
 
     fun savedMember(memberId: Long) = mockk<Member> { every { id } returns memberId }
 
@@ -37,6 +40,7 @@ class MemberCommandServiceTest : FunSpec({
         id shouldBe 1L
         captured.captured.email shouldBe "a@example.com"
         registry.counter("member.joined").count() shouldBe 1.0
+        verify(exactly = 1) { eventPublisher.publishEvent(MemberJoinedEvent(1L)) }
     }
 
     test("이미 가입된 이메일이면 409 예외") {
@@ -46,6 +50,7 @@ class MemberCommandServiceTest : FunSpec({
 
         e.status shouldBe HttpStatus.CONFLICT
         verify(exactly = 0) { repository.saveAndFlush(any<Member>()) }
+        verify(exactly = 0) { eventPublisher.publishEvent(any<Any>()) }
     }
 
     test("동시 가입으로 unique 제약을 위반하면 409 예외로 변환") {

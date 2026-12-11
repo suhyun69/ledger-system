@@ -1,4 +1,5 @@
-# 테스트 전용 설정. Config Server·Consul·Bus 를 끄고 필요한 값만 둔다. DataSource 는 Testcontainers(@ServiceConnection).
+# 테스트 전용 설정. Config Server·Consul·Bus 를 끄고 필요한 값만 둔다. DataSource 는 Testcontainers(@ServiceConnection),
+# ledger-service 주소는 LedgerServiceStub 이 등록한다.
 spring:
   application:
     name: member-service
@@ -9,6 +10,18 @@ spring:
       enabled: false
     bus:
       enabled: false
+    openfeign:
+      circuitbreaker:
+        enabled: true
+      client:
+        config:
+          ledger-service:
+            connect-timeout: 300
+            read-timeout: 300
+    circuitbreaker:
+      resilience4j:
+        disable-time-limiter: true
+        disable-thread-pool: true
   jpa:
     open-in-view: false
     hibernate:
@@ -22,7 +35,28 @@ mybatis:
   configuration:
     map-underscore-to-camel-case: true
 
+ledger-client:
+  retry:
+    period: 10ms
+    max-period: 20ms
+    max-attempts: 3
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      ledger-service:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 4
+        minimum-number-of-calls: 2
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 1s
+        permitted-number-of-calls-in-half-open-state: 1
+        automatic-transition-from-open-to-half-open-enabled: true
+
 management:
+  health:
+    circuitbreakers:
+      enabled: false
   tracing:
     export:
       enabled: false

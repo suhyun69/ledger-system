@@ -5,7 +5,7 @@ import com.example.order.client.member.MemberNotFoundException
 import com.example.order.client.member.MemberResponse
 import com.example.order.command.application.OrderCommandService
 import com.example.order.command.application.OrderMetrics
-import com.example.order.command.application.OrderPaidEvent
+import com.example.order.command.application.OrderLedgerEvent
 import com.example.order.command.domain.Order
 import com.example.order.command.domain.OrderHistory
 import com.example.order.command.domain.OrderHistoryRepository
@@ -124,12 +124,37 @@ class OrderCommandServiceTest : FunSpec({
             history.captured.reason shouldBe "카드 결제"
             verify(exactly = 1) {
                 eventPublisher.publishEvent(
-                    OrderPaidEvent(10, 55, PayMethod.CARD, 10_000, LocalDateTime.of(2026, 12, 11, 10, 0)),
+                    OrderLedgerEvent(
+                        orderNo = 10,
+                        historyId = 55,
+                        status = OrderStatus.PAID,
+                        payMethod = PayMethod.CARD,
+                        sellerId = 2,
+                        totalAmount = 10_000,
+                        fee = 1_000,
+                        occurredAt = LocalDateTime.of(2026, 12, 11, 10, 0),
+                    ),
                 )
             }
         }
 
-        test("결제완료가 아닌 상태 변경은 결제완료 이벤트를 발행하지 않는다") {
+        test("구매확정하면 판매자·수수료를 담은 원장 이벤트를 발행한다") {
+            every { orderRepository.findById(10) } returns Optional.of(order(status = OrderStatus.DELIVERED))
+            every { historyRepository.save(any()) } answers {
+                firstArg<OrderHistory>().also {
+                    ReflectionTestUtils.setField(it, "id", 77L)
+                    ReflectionTestUtils.setField(it, "createdAt", LocalDateTime.of(2026, 12, 12, 9, 0))
+                }
+            }
+            service.changeStatus(10, memberId = 1, to = OrderStatus.CONFIRMED, reason = null)
+            verify(exactly = 1) {
+                eventPublisher.publishEvent(
+                    OrderLedgerEvent(10, 77, OrderStatus.CONFIRMED, PayMethod.CARD, 2, 10_000, 1_000, LocalDateTime.of(2026, 12, 12, 9, 0)),
+                )
+            }
+        }
+
+        test("결제완료·구매확정이 아닌 상태 변경은 원장 이벤트를 발행하지 않는다") {
             every { orderRepository.findById(10) } returns Optional.of(order(status = OrderStatus.PAID))
             every { historyRepository.save(any()) } answers { firstArg() }
             service.changeStatus(10, memberId = 2, to = OrderStatus.PREPARING, reason = null)

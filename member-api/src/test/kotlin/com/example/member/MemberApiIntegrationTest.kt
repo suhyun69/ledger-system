@@ -1,8 +1,12 @@
 package com.example.member
 
 import com.example.member.common.web.MEMBER_ID_HEADER
+import com.example.member.support.LedgerServiceStub
+import com.example.member.support.LedgerServiceStubConfig
 import com.example.member.support.TestcontainersConfig
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
@@ -14,11 +18,15 @@ import tools.jackson.databind.json.JsonMapper
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfig::class)
+@Import(TestcontainersConfig::class, LedgerServiceStubConfig::class)
 class MemberApiIntegrationTest(
     private val mockMvc: MockMvc,
     private val jsonMapper: JsonMapper,
+    private val ledger: LedgerServiceStub,
+    private val circuitBreakerRegistry: CircuitBreakerRegistry,
 ) : FunSpec({
+
+    beforeTest { ledger.reset(circuitBreakerRegistry) }
 
     fun join(email: String) =
         mockMvc.post("/api/v1/members/join") {
@@ -103,5 +111,27 @@ class MemberApiIntegrationTest(
             jsonPath("$.components.securitySchemes") { doesNotExist() }
             jsonPath("$.paths['/api/v1/members/login']") { doesNotExist() }
         }
+    }
+
+    fun joinedId(email: String): Long =
+        jsonMapper.readTree(join(email).andExpect { status { isCreated() } }.andReturn().response.contentAsString)["id"].asLong()
+
+    test("가입하면 ledger-api 에 그 회원의 계정 생성을 한 번 요청한다") {
+        val memberId = joinedId("it-ledger@example.com")
+        ledger.accountRequests(memberId) shouldBe 1
+    }
+
+    test("ledger-api 가 503 이면 재시도하고, 그래도 실패해도 가입은 201") {
+        ledger.status = 503
+        val memberId = joinedId("it-ledger-down@example.com")
+        ledger.accountRequests(memberId) shouldBe 3 // max-attempts
+        mockMvc.get("/api/v1/members/$memberId").andExpect { status { isOk() } }
+    }
+
+    test("이미 가입된 이메일(409)이면 계정을 요청하지 않는다") {
+        join("it-ledger-dup@example.com").andExpect { status { isCreated() } }
+        ledger.received.clear()
+        join("it-ledger-dup@example.com").andExpect { status { isConflict() } }
+        ledger.received.size shouldBe 0
     }
 })

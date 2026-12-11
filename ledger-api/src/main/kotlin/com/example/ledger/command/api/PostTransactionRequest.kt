@@ -16,6 +16,10 @@ data class PostTransactionRequest(
     @field:NotBlank @field:Size(max = 100) val referenceId: String?,
     @field:Schema(description = "업무상 발생 시각 (예: 주문 이력 INSERT 시각)", example = "2026-12-11T10:00:00+09:00")
     @field:NotNull val effectiveAt: OffsetDateTime?,
-    @field:Schema(description = "금액 (원). 분개 규칙이 계정과 차변·대변을 정한다", example = "10000")
+    @field:Schema(description = "결제 총액 (원). 분개 규칙이 계정과 차변·대변을 정한다", example = "10000")
     @field:NotNull @field:Positive val amount: Long?,
+    @field:Schema(description = "판매수수료 (원). PURCHASE_CONFIRMED 에 필요", example = "1000")
+    val fee: Long? = null,
+    @field:Schema(description = "판매자 회원 id. PURCHASE_CONFIRMED 에 필요 (판매자 예치금 계정)", example = "3")
+    val sellerId: Long? = null,
 )

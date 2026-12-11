@@ -4,6 +4,7 @@ import com.example.member.command.domain.Member
 import com.example.member.command.domain.MemberRepository
 import com.example.member.common.exception.DuplicateEmailException
 import org.slf4j.LoggerFactory
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -14,6 +15,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 class MemberCommandService(
     private val memberRepository: MemberRepository,
     private val memberMetrics: MemberMetrics,
+    private val eventPublisher: ApplicationEventPublisher,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -31,6 +33,7 @@ class MemberCommandService(
         }
 
         afterCommit { memberMetrics.joined() }
+        eventPublisher.publishEvent(MemberJoinedEvent(member.id!!)) // 커밋 뒤 LedgerAccountListener 가 회원 계정을 만든다
         log.info("member joined: id={}", member.id)
         return member.id!!
     }

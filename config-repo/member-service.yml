@@ -13,8 +13,49 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  cloud:
+    openfeign:
+      circuitbreaker:
+        enabled: true
+      client:
+        config:
+          ledger-service:
+            connect-timeout: 300
+            read-timeout: 1000
+            logger-level: basic
+    circuitbreaker:
+      resilience4j:
+        disable-time-limiter: true   # 기본 1s 가 재시도 전체 시간보다 짧아 재시도 도중에 끊긴다. 시간 제한은 Feign 타임아웃이 맡는다.
+        disable-thread-pool: true    # 호출 스레드에서 실행 (트레이스·MDC 유지)
 
 mybatis:
   mapper-locations: classpath:mapper/**/*.xml
   configuration:
     map-underscore-to-camel-case: true
+
+# 가입 커밋 뒤 ledger-api 에 회원 계정 생성을 동기 호출. 최악 지연 ≈ 4.15s, 서킷이 열리면 바로 실패한다.
+# 실패해도 가입은 성공으로 응답한다 (member.ledger.account{result=failure}). 계정은 구매확정 때 ledger-api 가 만들 수도 있다.
+ledger-client:
+  retry:
+    period: 100ms
+    max-period: 200ms
+    max-attempts: 3
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      ledger-service:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        slow-call-duration-threshold: 2s
+        slow-call-rate-threshold: 80
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+
+management:
+  health:
+    circuitbreakers:
+      enabled: false   # ledger 장애로 member-service 까지 Consul 에서 빠지는 연쇄 장애 방지

@@ -35,6 +35,8 @@
             <arg column="account_type" javaType="string" name="accountType"/>
             <arg column="normal_balance" javaType="com.example.ledger.command.domain.Direction" name="normalBalance"/>
             <arg column="currency" javaType="string" name="currency"/>
+            <arg column="owner_type" javaType="string" name="ownerType"/>
+            <arg column="owner_id" javaType="long" name="ownerId"/>
             <arg column="debit_total" javaType="_long" name="debitTotal"/>
             <arg column="credit_total" javaType="_long" name="creditTotal"/>
             <arg column="balance" javaType="_long" name="balance"/>
@@ -80,6 +82,7 @@
 
     <select id="findAccountBalances" resultMap="accountBalanceView">
         SELECT a.account_id, a.account_code, a.account_name, a.account_type, a.normal_balance, a.currency,
+               a.owner_type, a.owner_id,
                COALESCE(SUM(e.amount) FILTER (WHERE e.direction = 'DEBIT'), 0)  AS debit_total,
                COALESCE(SUM(e.amount) FILTER (WHERE e.direction = 'CREDIT'), 0) AS credit_total,
                CASE a.normal_balance
@@ -88,7 +91,11 @@
                END AS balance
         FROM ledger_accounts a
         LEFT JOIN ledger_entries e ON e.account_id = a.account_id
+        <where>
+            <if test="accountId != null">a.account_id = #{accountId}</if>
+            <if test="ownerType != null">AND a.owner_type = #{ownerType} AND a.owner_id = #{ownerId}</if>
+        </where>
         GROUP BY a.account_id
-        ORDER BY a.account_code
+        ORDER BY a.owner_type IS NOT NULL, length(a.account_code), a.account_code
     </select>
 </mapper>

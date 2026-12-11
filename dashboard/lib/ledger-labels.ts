@@ -2,6 +2,7 @@ import type { Direction, LedgerTransaction } from "./types";
 
 export const EVENT_TYPE_LABEL: Record<string, string> = {
   CREDIT_CARD_PAYMENT_COMPLETED: "카드 결제완료",
+  PURCHASE_CONFIRMED: "구매확정",
 };
 
 export const DIRECTION_LABEL: Record<Direction, string> = { DEBIT: "차변", CREDIT: "대변" };

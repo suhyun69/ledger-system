@@ -7,7 +7,7 @@
 Client ──→ gateway:8080 ──(라우팅만, 인증 없음)──┬─ lb://member-service ─→ member-api ──→ member-db
                 │                                ├─ lb://order-service ──→ order-api ───→ order-db
                 │                                │                            ├─ (판매자 확인: Feign + 재시도 + 서킷브레이커) → member-api
-                │                                │                            └─ (카드 결제완료 원장 기록: Feign, 커밋 뒤)    → ledger-api
+                │                                │                            └─ (카드 결제완료·구매확정 원장 기록: Feign, 커밋 뒤) → ledger-api
                 │                                └─ lb://ledger-service ─→ ledger-api ──→ ledger-db
                 └──── config-service:8888 (config-repo/) ← 모든 서비스가 설정을 받음
                          └─ Kafka(springCloudBus) 로 설정 갱신 방송
@@ -106,7 +106,9 @@ make up
 | GET | `/api/v1/orders/{orderNo}/histories` | 주문 당사자 | 주문 변경 이력 |
 | GET | `/api/v1/admin/orders?status=PAID` | - | 주문 목록 |
 | GET | `/api/v1/admin/orders/histories` | - | 전체 주문 변경 이력 (최신순) |
-| POST | `/api/v1/ledger/transactions` | - | 원장 기록 `{"eventType","eventId","referenceId","effectiveAt","amount"}` → 처음 `201`, 같은 이벤트 `200` |
+| POST | `/api/v1/ledger/transactions` | - | 원장 기록 `{"eventType","eventId","referenceId","effectiveAt","amount","fee"?,"sellerId"?}` → 처음 `201`, 같은 이벤트 `200` |
+| PUT | `/api/v1/ledger/accounts/members/{memberId}` | - | 회원 계정(판매자 예치금) 생성 → 처음 `201`, 이미 있으면 `200` |
+| GET | `/api/v1/ledger/accounts/members/{memberId}` | - | 회원 계정과 잔액 (없으면 `404`) |
 | GET | `/api/v1/ledger/transactions?referenceId=order:1` | - | 원장 거래 목록 (분개 포함, 최신순) |
 | GET | `/api/v1/ledger/transactions/{transactionId}` | - | 원장 거래 단건 |
 | GET | `/api/v1/ledger/accounts` | - | 계정별 차변·대변 합과 잔액 |
@@ -138,7 +140,12 @@ curl -s 'localhost:8080/api/v1/admin/members?page=0&size=20'
 
 - 카드(`CARD`) 주문이 결제완료(`PAID`)되면, 이력 커밋 뒤 order-api 가 ledger-api 에 원장 기록을 요청합니다.
   - `event_type=CREDIT_CARD_PAYMENT_COMPLETED`, `event_id=order_history:{이력 id}`, `reference_id=order:{주문 번호}`, `effective_at`=결제완료 이력 시각, `amount`=결제 총액(`totalAmount`)
-  - 분개: `1111 카드 매출채권` 차변 / `2100 판매 예수금` 대변, 같은 금액. 거래 1건과 분개 2건은 하나의 트랜잭션입니다.
+  - 분개: `1111 카드 매출채권` 차변 / `2100 주문결제보관금` 대변, 같은 금액. 거래 1건과 분개 2건은 하나의 트랜잭션입니다.
+- 카드 주문이 구매확정(`CONFIRMED`)되면 `PURCHASE_CONFIRMED` 를 기록합니다 (`event_id=order_history:{구매확정 이력 id}`).
+  - 분개: `2100 주문결제보관금` 차변 결제 총액 / 판매자의 `판매자 예치금` 대변 총액 - 수수료 / `4100 판매수수료 수익` 대변 수수료
+  - 카드가 아닌 주문은 결제완료 분개가 없으므로 구매확정 분개도 남기지 않습니다.
+- 회원이 가입하면 member-api 가 ledger-api 에 회원 계정(판매자 예치금, 부채)을 만듭니다. `account_code` 는 10000 부터 순번이고 `owner_type=MEMBER`, `owner_id=회원 id` 로 잇습니다.
+  가입 때 실패했거나 기능 추가 전 회원이면 구매확정 때 ledger-api 가 만듭니다. 계정 생성이 실패해도 가입은 `201` 입니다.
 - `(event_type, event_id)` 가 유니크라 같은 이벤트를 다시 보내도 한 번만 기록됩니다(재시도·재전송 안전).
 - ledger-api 장애여도 주문 상태 변경은 성공(`200`)합니다. 실패는 order-api 의 WARN 로그(`ledger post failed`)와 `order_ledger_post_total{result="failure"}` 로 남으니, 로그의 값으로 같은 요청을 다시 보내면 됩니다.
 
@@ -168,7 +175,7 @@ curl -s localhost:8080/api/v1/orders/1/histories -H 'X-Member-Id: 1'
 
 - 각 서비스의 `application.yml` 에는 이름과 Config Server 주소만 있고, 나머지는 모두 [`config-repo/`](config-repo) 에 있습니다.
 - 로컬은 config-service 가 `native` 프로파일로 `./config-repo` 를 읽습니다(읽기 전용 마운트).
-- Bus 로 재시작 없이 바뀌는 것: gateway 라우트, `logging.level.*`, 샘플링 비율. 바뀌지 않는 것: DataSource, `server.port`, OTLP·Kafka·Consul 접속 정보, order-api 의 Feign 타임아웃·재시도(`member-client.*`, `ledger-client.*`)·서킷브레이커(`resilience4j.*`) 설정.
+- Bus 로 재시작 없이 바뀌는 것: gateway 라우트, `logging.level.*`, 샘플링 비율. 바뀌지 않는 것: DataSource, `server.port`, OTLP·Kafka·Consul 접속 정보, order-api·member-api 의 Feign 타임아웃·재시도(`member-client.*`, `ledger-client.*`)·서킷브레이커(`resilience4j.*`) 설정.
 
 ## 관측성 (`make up-obs`)
 
@@ -176,7 +183,7 @@ curl -s localhost:8080/api/v1/orders/1/histories -H 'X-Member-Id: 1'
 - Explore → Tempo: gateway-service → member-service → SQL span 이 하나의 트레이스로 이어짐. 주문 생성은 gateway-service → order-service → member-service. Service Graph 도 제공
 - Explore → Loki: `{service_name="member-service"}`. 로그의 `trace_id` 로 Tempo 트레이스 이동
 - Prometheus `http://localhost:9090/targets`: `spring` job (Consul SD)
-- 커스텀 메트릭: `member_joined_total`, `order_created_total{pay_method}`, `order_status_changed_total{to}`, `order_fee_won_sum`, `member_client_retry_total`, `ledger_client_retry_total`, `order_ledger_post_total{result}`, `ledger_transaction_posted_total{event_type}`, `ledger_transaction_duplicate_total`, `resilience4j_circuitbreaker_*{name="member-service"|"ledger-service"}`
+- 커스텀 메트릭: `member_joined_total`, `order_created_total{pay_method}`, `order_status_changed_total{to}`, `order_fee_won_sum`, `member_client_retry_total`, `ledger_client_retry_total`, `order_ledger_post_total{event_type,result}`, `member_ledger_account_total{result}`, `ledger_member_account_created_total`, `ledger_transaction_posted_total{event_type}`, `ledger_transaction_duplicate_total`, `resilience4j_circuitbreaker_*{name="member-service"|"ledger-service"}`
 
 ## 운영 전환 (git + webhook)
 

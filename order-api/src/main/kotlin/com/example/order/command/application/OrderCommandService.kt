@@ -68,10 +68,19 @@ class OrderCommandService(
         val history = orderHistoryRepository.save(
             OrderHistory(orderNo = orderNo, fromStatus = from, toStatus = to, changedBy = memberId, reason = reason),
         )
-        if (to == OrderStatus.PAID) {
+        if (to in OrderLedgerEvent.LEDGER_STATUSES) {
             // 커밋 뒤 LedgerPostingListener 가 받는다 (신용카드면 원장 기록)
             eventPublisher.publishEvent(
-                OrderPaidEvent(orderNo, history.id!!, order.payMethod, order.totalAmount, history.createdAt!!),
+                OrderLedgerEvent(
+                    orderNo = orderNo,
+                    historyId = history.id!!,
+                    status = to,
+                    payMethod = order.payMethod,
+                    sellerId = order.sellerId,
+                    totalAmount = order.totalAmount,
+                    fee = order.fee,
+                    occurredAt = history.createdAt!!,
+                ),
             )
         }
 

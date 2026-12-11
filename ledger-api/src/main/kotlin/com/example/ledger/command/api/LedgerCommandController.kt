@@ -3,6 +3,8 @@ package com.example.ledger.command.api
 import com.example.ledger.command.application.LedgerCommandService
 import com.example.ledger.command.application.PostCommand
 import com.example.ledger.command.domain.LedgerEventType
+import com.example.ledger.command.domain.PostingInput
+import com.example.ledger.common.exception.InvalidLedgerRequestException
 import com.example.ledger.common.exception.UnsupportedEventTypeException
 import com.example.ledger.query.application.LedgerQueryService
 import com.example.ledger.query.dto.TransactionView
@@ -32,13 +34,15 @@ class LedgerCommandController(
     @PostMapping
     fun post(@Valid @RequestBody request: PostTransactionRequest): ResponseEntity<TransactionView> {
         val eventType = LedgerEventType.from(request.eventType!!) ?: throw UnsupportedEventTypeException(request.eventType)
+        val input = PostingInput(amount = request.amount!!, fee = request.fee, sellerId = request.sellerId)
+        eventType.validate(input)?.let { throw InvalidLedgerRequestException(it) }
         val result = ledgerCommandService.post(
             PostCommand(
                 eventType = eventType,
                 eventId = request.eventId!!,
                 referenceId = request.referenceId!!,
                 effectiveAt = request.effectiveAt!!.toInstant(),
-                amount = request.amount!!,
+                input = input,
             ),
         )
         val view = ledgerQueryService.getTransaction(result.transactionId)

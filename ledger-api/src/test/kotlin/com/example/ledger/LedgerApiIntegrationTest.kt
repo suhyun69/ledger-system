@@ -2,6 +2,7 @@ package com.example.ledger
 
 import com.example.ledger.support.TestcontainersConfig
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.longs.shouldBeGreaterThanOrEqual
 import io.kotest.matchers.shouldBe
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -11,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.put
 import tools.jackson.databind.json.JsonMapper
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -128,7 +130,7 @@ class LedgerApiIntegrationTest(
         mockMvc.get("/api/v1/ledger/transactions/999999").andExpect { status { isNotFound() } }
     }
 
-    test("계정별 잔액: 1111 은 차변 - 대변, 2100 은 대변 - 차변. 두 잔액이 같다") {
+    test("계정별 잔액: 1111 은 차변 - 대변, 2100 은 대변 - 차변") {
         post(body("order_history:${seq.incrementAndGet()}", amount = 3_000)).andExpect { status { isCreated() } }
         val accounts = jsonMapper.readTree(mockMvc.get("/api/v1/ledger/accounts").andReturn().response.contentAsString)
         val byCode = accounts.associateBy { it["accountCode"].asString() }
@@ -136,7 +138,90 @@ class LedgerApiIntegrationTest(
         val deposit = byCode.getValue("2100")
         receivable["normalBalance"].asString() shouldBe "DEBIT"
         deposit["normalBalance"].asString() shouldBe "CREDIT"
-        receivable["balance"].asLong() shouldBe receivable["debitTotal"].asLong()
-        deposit["balance"].asLong() shouldBe receivable["balance"].asLong()
+        receivable["balance"].asLong() shouldBe receivable["debitTotal"].asLong() - receivable["creditTotal"].asLong()
+        deposit["balance"].asLong() shouldBe deposit["creditTotal"].asLong() - deposit["debitTotal"].asLong()
+    }
+
+    context("회원 계정") {
+        test("처음 PUT 은 201 로 판매자 예치금 계정(부채, 코드 10000 이상)을 만들고, 다시 PUT 하면 200 으로 같은 계정") {
+            val memberId = seq.incrementAndGet()
+            val first = jsonMapper.readTree(
+                mockMvc.put("/api/v1/ledger/accounts/members/$memberId").andExpect {
+                    status { isCreated() }
+                    jsonPath("$.accountType") { value("LIABILITY") }
+                    jsonPath("$.normalBalance") { value("CREDIT") }
+                    jsonPath("$.ownerType") { value("MEMBER") }
+                    jsonPath("$.ownerId") { value(memberId) }
+                    jsonPath("$.balance") { value(0) }
+                }.andReturn().response.contentAsString,
+            )
+            first["accountCode"].asString().toLong() shouldBeGreaterThanOrEqual 10_000
+            mockMvc.put("/api/v1/ledger/accounts/members/$memberId").andExpect {
+                status { isOk() }
+                jsonPath("$.accountId") { value(first["accountId"].asLong()) }
+            }
+            mockMvc.get("/api/v1/ledger/accounts/members/$memberId").andExpect { status { isOk() } }
+            mockMvc.get("/api/v1/ledger/accounts/members/987654321").andExpect { status { isNotFound() } }
+        }
+
+        test("같은 회원 계정을 동시에 10번 만들어도 하나") {
+            val memberId = seq.incrementAndGet()
+            val pool = Executors.newFixedThreadPool(10)
+            val statuses = try {
+                pool.invokeAll((1..10).map { Callable { mockMvc.put("/api/v1/ledger/accounts/members/$memberId").andReturn().response.status } })
+                    .map { it.get() }
+            } finally {
+                pool.shutdown()
+            }
+            statuses.count { it == 201 } shouldBe 1
+            count("SELECT count(*) FROM ledger_accounts WHERE owner_type = 'MEMBER' AND owner_id = ?", memberId) shouldBe 1
+        }
+    }
+
+    context("구매확정") {
+        fun confirm(eventId: String, sellerId: Long, amount: Long = 10_000, fee: Long = 1_000) = post(
+            """{"eventType":"PURCHASE_CONFIRMED","eventId":"$eventId","referenceId":"order:1","effectiveAt":"2026-12-11T10:00:00+09:00","amount":$amount,"fee":$fee,"sellerId":$sellerId}""",
+        )
+
+        test("2100 차변 총액 / 판매자 예치금 대변 총액-수수료 / 4100 대변 수수료. 판매자 계정이 없으면 만든다") {
+            val sellerId = seq.incrementAndGet()
+            count("SELECT count(*) FROM ledger_accounts WHERE owner_type = 'MEMBER' AND owner_id = ?", sellerId) shouldBe 0
+
+            confirm("order_history:${seq.incrementAndGet()}", sellerId).andExpect {
+                status { isCreated() }
+                jsonPath("$.entries.length()") { value(3) }
+                jsonPath("$.entries[0].accountCode") { value("2100") }
+                jsonPath("$.entries[0].direction") { value("DEBIT") }
+                jsonPath("$.entries[0].amount") { value(10_000) }
+                jsonPath("$.entries[1].accountName") { value("판매자 예치금 (회원 #$sellerId)") }
+                jsonPath("$.entries[1].direction") { value("CREDIT") }
+                jsonPath("$.entries[1].amount") { value(9_000) }
+                jsonPath("$.entries[2].accountCode") { value("4100") }
+                jsonPath("$.entries[2].accountName") { value("판매수수료 수익") }
+                jsonPath("$.entries[2].amount") { value(1_000) }
+            }
+            mockMvc.get("/api/v1/ledger/accounts/members/$sellerId").andExpect {
+                status { isOk() }
+                jsonPath("$.balance") { value(9_000) }
+            }
+        }
+
+        test("sellerId·fee 가 없거나 fee 가 총액 이상이면 400") {
+            val bad = """{"eventType":"PURCHASE_CONFIRMED","eventId":"order_history:z","referenceId":"order:1","effectiveAt":"2026-12-11T10:00:00+09:00","amount":10000}"""
+            post(bad).andExpect {
+                status { isBadRequest() }
+                jsonPath("$.message") { value("sellerId 가 필요합니다.") }
+            }
+            confirm("order_history:z", sellerId = 1, fee = 10_000).andExpect { status { isBadRequest() } }
+        }
+    }
+
+    test("2100 은 주문결제보관금, 4100 판매수수료 수익(REVENUE) 이 있다") {
+        jdbcTemplate.queryForList("SELECT account_code, account_name, account_type FROM ledger_accounts WHERE owner_type IS NULL ORDER BY account_code")
+            .map { "${it["account_code"]} ${it["account_name"]} ${it["account_type"]}" } shouldBe listOf(
+            "1111 카드 매출채권 ASSET",
+            "2100 주문결제보관금 LIABILITY",
+            "4100 판매수수료 수익 REVENUE",
+        )
     }
 })

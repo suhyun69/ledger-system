@@ -11,6 +11,11 @@ sealed class BusinessException(
 class UnsupportedEventTypeException(eventType: String) :
     BusinessException(HttpStatus.BAD_REQUEST, "지원하지 않는 event_type 입니다. ($eventType)")
 
+class InvalidLedgerRequestException(message: String) : BusinessException(HttpStatus.BAD_REQUEST, message)
+
+class MemberAccountNotFoundException(memberId: Long) :
+    BusinessException(HttpStatus.NOT_FOUND, "회원 계정을 찾을 수 없습니다. (memberId=$memberId)")
+
 class TransactionNotFoundException(transactionId: Long) :
     BusinessException(HttpStatus.NOT_FOUND, "원장 거래를 찾을 수 없습니다. (id=$transactionId)")
 

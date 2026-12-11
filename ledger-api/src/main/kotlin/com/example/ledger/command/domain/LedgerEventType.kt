@@ -1,26 +1,69 @@
 package com.example.ledger.command.domain
 
-/** 분개의 한 줄: [accountCode] 계정에 [direction] 으로 [amount]. */
-data class Posting(val accountCode: String, val direction: Direction, val amount: Long)
+/** 분개가 쓰는 계정: 시스템 계정(코드) 또는 회원 계정(판매자 예치금). */
+sealed interface AccountRef {
+    data class System(val code: String) : AccountRef
+    data class Member(val memberId: Long) : AccountRef
+}
+
+/** 분개의 한 줄: [account] 에 [direction] 으로 [amount]. */
+data class Posting(val account: AccountRef, val direction: Direction, val amount: Long)
+
+/** 분개 규칙에 넣는 값. 이벤트마다 필요한 값이 다르다 ([LedgerEventType.validate]). */
+data class PostingInput(
+    /** 결제 총액 */
+    val amount: Long,
+    /** 판매수수료 */
+    val fee: Long? = null,
+    val sellerId: Long? = null,
+)
 
 /**
- * 원장에 기록하는 업무 이벤트와 분개 규칙. 계정과 차변·대변은 ledger 가 정한다 (호출하는 서비스는 금액만 보낸다).
+ * 원장에 기록하는 업무 이벤트와 분개 규칙. 계정과 차변·대변은 ledger 가 정한다 (호출하는 서비스는 값만 보낸다).
  * 모든 규칙은 차변 합 = 대변 합 이어야 한다.
  */
 enum class LedgerEventType {
-    /** 신용카드 결제완료: 카드 매출채권(1111) 차변 / 판매 예수금(2100) 대변, 결제 총액 */
+    /** 신용카드 결제완료: 카드 매출채권(1111) 차변 / 주문결제보관금(2100) 대변, 결제 총액 */
     CREDIT_CARD_PAYMENT_COMPLETED {
-        override fun postings(amount: Long) = listOf(
-            Posting(CARD_RECEIVABLE, Direction.DEBIT, amount),
-            Posting(SALES_DEPOSIT, Direction.CREDIT, amount),
+        override fun validate(input: PostingInput): String? = null
+
+        override fun postings(input: PostingInput) = listOf(
+            Posting(AccountRef.System(CARD_RECEIVABLE), Direction.DEBIT, input.amount),
+            Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.CREDIT, input.amount),
         )
+    },
+
+    /**
+     * 구매확정: 주문결제보관금(2100) 차변 결제 총액 /
+     * 판매자 예치금(판매자 회원 계정) 대변 총액 - 수수료, 판매수수료 수익(4100) 대변 수수료 (0원이면 생략)
+     */
+    PURCHASE_CONFIRMED {
+        override fun validate(input: PostingInput): String? = when {
+            input.sellerId == null -> "sellerId 가 필요합니다."
+            input.fee == null -> "fee 가 필요합니다."
+            input.fee < 0 || input.fee >= input.amount -> "fee 는 0 이상, amount 보다 작아야 합니다."
+            else -> null
+        }
+
+        override fun postings(input: PostingInput): List<Posting> {
+            val fee = input.fee!!
+            return listOfNotNull(
+                Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.DEBIT, input.amount),
+                Posting(AccountRef.Member(input.sellerId!!), Direction.CREDIT, input.amount - fee),
+                if (fee > 0) Posting(AccountRef.System(FEE_REVENUE), Direction.CREDIT, fee) else null,
+            )
+        }
     };
 
-    abstract fun postings(amount: Long): List<Posting>
+    /** 이 이벤트에 맞지 않는 입력이면 사유, 맞으면 null */
+    abstract fun validate(input: PostingInput): String?
+
+    abstract fun postings(input: PostingInput): List<Posting>
 
     companion object {
         const val CARD_RECEIVABLE = "1111"
-        const val SALES_DEPOSIT = "2100"
+        const val ORDER_PAYMENT_HOLDING = "2100"
+        const val FEE_REVENUE = "4100"
 
         fun from(value: String): LedgerEventType? = entries.firstOrNull { it.name == value }
     }

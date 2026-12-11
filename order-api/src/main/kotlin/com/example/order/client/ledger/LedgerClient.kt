@@ -26,5 +26,10 @@ data class LedgerTransactionRequest(
     val eventId: String,
     val referenceId: String,
     val effectiveAt: java.time.OffsetDateTime,
+    /** 결제 총액 */
     val amount: Long,
+    /** 판매수수료 (구매확정) */
+    val fee: Long? = null,
+    /** 판매자 회원 id (구매확정, 판매자 예치금 계정) */
+    val sellerId: Long? = null,
 )
