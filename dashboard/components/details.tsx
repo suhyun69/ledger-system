@@ -7,7 +7,7 @@ import { PAY_METHOD_LABEL } from "@/lib/order-rules";
 import type { AccountEntry, AccountLedger, LedgerAccount, LedgerEntry, LedgerTransaction, Member, Order, OrderHistory } from "@/lib/types";
 import { DirectionBadge } from "./DirectionBadge";
 import { shortTime, won } from "./format";
-import { HistoryForm } from "./forms";
+import { DepositChargeForm, HistoryForm } from "./forms";
 import { StatusBadge } from "./StatusBadge";
 
 // 카드 클릭 시 상세 모달 본문. 보드가 이미 받은 데이터만으로 그린다.
@@ -155,6 +155,8 @@ export function MemberDetail({
 }) {
   const bought = orders.filter((o) => o.buyerId === member.id);
   const sold = orders.filter((o) => o.sellerId === member.id);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [depositVersion, setDepositVersion] = useState(0); // 충전하면 잔액을 다시 불러온다
   return (
     <div>
       <Rows>
@@ -163,7 +165,7 @@ export function MemberDetail({
         </Row>
         <Row label="email">{member.email}</Row>
         <Row label="예치금">
-          <MemberDeposit memberId={member.id} onOpenAccount={onOpenAccount} />
+          <MemberDeposit key={depositVersion} memberId={member.id} onOpenAccount={onOpenAccount} />
         </Row>
         <Row label="created_at" mono>
           {fullTime(member.createdAt)}
@@ -172,6 +174,23 @@ export function MemberDetail({
           {fullTime(member.updatedAt)}
         </Row>
       </Rows>
+      <section aria-labelledby="member-deposit-charge" className="mt-5 border-[3px] border-nb-ink bg-nb-bg p-4">
+        <h3 id="member-deposit-charge" className="mb-3 text-sm font-bold">
+          예치금 충전
+        </h3>
+        {notice && (
+          <p role="status" className="mb-3 border-[3px] border-nb-ink bg-nb-lime px-3 py-2 text-sm font-bold">
+            {notice}
+          </p>
+        )}
+        <DepositChargeForm
+          memberId={member.id}
+          onDone={(message) => {
+            setNotice(message);
+            setDepositVersion((v) => v + 1);
+          }}
+        />
+      </section>
       <SectionTitle>구매한 주문 ({bought.length})</SectionTitle>
       {bought.length ? (
         <ul className="flex flex-col gap-2">

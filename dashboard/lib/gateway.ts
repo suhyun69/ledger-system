@@ -87,6 +87,24 @@ export function joinMember(email: string) {
   });
 }
 
+/**
+ * 예치금 충전을 원장에 기록한다 (보통예금 차변 / 회원 예치금 대변).
+ * requestId 가 같으면 ledger 가 한 번만 기록하므로 재시도해도 안전하다.
+ */
+export function chargeDeposit(memberId: number, amount: number, requestId: string) {
+  return call<LedgerTransaction>("/api/v1/ledger/transactions", {
+    method: "POST",
+    body: JSON.stringify({
+      eventType: "DEPOSIT_CHARGED",
+      eventId: `deposit_charge:${requestId}`,
+      referenceId: `member:${memberId}`,
+      effectiveAt: new Date().toISOString(),
+      amount,
+      memberId,
+    }),
+  });
+}
+
 /** buyerId 가 구매자로 주문한다 */
 export function createOrder(
   buyerId: number,

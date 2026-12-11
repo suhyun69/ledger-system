@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import {
   changeOrderStatus,
+  chargeDeposit,
   createOrder,
   GatewayError,
   getAccountLedger,
@@ -71,6 +72,22 @@ export async function addOrder(prev: ActionState, form: FormData): Promise<Actio
     const order = await createOrder(buyerId, { sellerId, payMethod, totalAmount, depositAmount });
     const deposit = order.depositAmount ? `, 예치금 ${order.depositAmount.toLocaleString()}원` : "";
     return done(prev, `주문 #${order.orderNo} 생성 (수수료 ${order.fee.toLocaleString()}원${deposit})`);
+  } catch (e) {
+    return fail(prev, errorMessage(e));
+  }
+}
+
+/** 회원 예치금 충전: ledger-api 에 DEPOSIT_CHARGED 를 기록한다 */
+export async function chargeMemberDeposit(prev: ActionState, form: FormData): Promise<ActionState> {
+  const memberId = positiveInt(form, "memberId");
+  const amount = positiveInt(form, "amount");
+  const requestId = text(form, "requestId");
+  if (!memberId) return fail(prev, "회원 id 가 올바르지 않습니다.");
+  if (!amount) return fail(prev, "충전 금액은 1원 이상이어야 합니다.");
+  if (!/^[0-9a-f-]{36}$/.test(requestId)) return fail(prev, "요청 id 가 올바르지 않습니다. 모달을 다시 열어 주세요.");
+  try {
+    await chargeDeposit(memberId, amount, requestId);
+    return done(prev, `예치금 ${amount.toLocaleString()}원 충전`);
   } catch (e) {
     return fail(prev, errorMessage(e));
   }

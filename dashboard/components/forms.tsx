@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
-import { addHistory, addMember, addOrder } from "@/app/actions";
+import { addHistory, addMember, addOrder, chargeMemberDeposit } from "@/app/actions";
 import { feeOf, nextStatuses, PAY_METHOD_LABEL, STATUS_LABEL } from "@/lib/order-rules";
 import type { ActionState, Member, Order, OrderStatus, PayMethod } from "@/lib/types";
 import { won } from "./format";
@@ -180,6 +180,32 @@ export function OrderForm({ members, onDone }: { members: Member[]; onDone: (mes
       <ErrorMessage state={state} />
       <Submit pending={pending} color="bg-nb-pink">
         주문 생성
+      </Submit>
+    </form>
+  );
+}
+
+/**
+ * 회원 예치금 충전 (회원 상세 모달용). requestId 는 원장의 중복 방지 키:
+ * 같은 제출을 다시 보내도 한 번만 기록되고, 성공하면 다음 충전을 위해 새로 만든다.
+ */
+export function DepositChargeForm({ memberId, onDone }: { memberId: number; onDone: (message: string) => void }) {
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const handleDone = (message: string) => {
+    setRequestId(crypto.randomUUID());
+    onDone(message);
+  };
+  const { state, formAction, pending } = useFormAction(chargeMemberDeposit, handleDone);
+  return (
+    <form action={formAction} className="flex flex-col gap-3">
+      <input type="hidden" name="memberId" value={memberId} />
+      <input type="hidden" name="requestId" value={requestId} />
+      <Field label="충전 금액 (원)" htmlFor="d-amount" hint="보통예금으로 입금된 돈을 회원 예치금으로 넣어요.">
+        <input id="d-amount" name="amount" type="number" min={1} step={1} required defaultValue={10000} className="nb-field font-mono" />
+      </Field>
+      <ErrorMessage state={state} />
+      <Submit pending={pending} color="bg-nb-lime">
+        예치금 충전
       </Submit>
     </form>
   );

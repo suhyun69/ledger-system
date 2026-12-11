@@ -8,6 +8,7 @@ export const EVENT_TYPE_LABEL: Record<string, string> = {
   BANK_TRANSFER_PAYMENT_CANCELLED: "계좌이체 결제취소",
   MOBILE_PAYMENT_CANCELLED: "휴대폰 결제취소",
   PURCHASE_CONFIRMED: "구매확정",
+  DEPOSIT_CHARGED: "예치금 충전",
 };
 
 export const ACCOUNT_TYPE_LABEL: Record<string, string> = {

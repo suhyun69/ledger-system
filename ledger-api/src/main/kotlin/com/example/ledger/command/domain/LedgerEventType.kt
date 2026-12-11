@@ -17,6 +17,8 @@ data class PostingInput(
     val fee: Long? = null,
     val sellerId: Long? = null,
     val buyerId: Long? = null,
+    /** 예치금 충전 회원 id (DEPOSIT_CHARGED) */
+    val memberId: Long? = null,
 )
 
 /**
@@ -88,6 +90,20 @@ enum class LedgerEventType {
                 if (fee > 0) Posting(AccountRef.System(FEE_REVENUE), Direction.CREDIT, fee) else null,
             )
         }
+    },
+
+    /**
+     * 예치금 충전: 회원이 회사 보통예금 계좌로 입금한 돈을 회원 예치금으로 넣는다.
+     * 보통예금(1100) 차변 / 회원 예치금(충전 회원 계정) 대변, 충전 금액
+     */
+    DEPOSIT_CHARGED {
+        override fun validate(input: PostingInput): String? =
+            if (input.memberId == null) "memberId 가 필요합니다." else null
+
+        override fun postings(input: PostingInput) = listOf(
+            Posting(AccountRef.System(ORDINARY_DEPOSIT), Direction.DEBIT, input.amount),
+            Posting(AccountRef.Member(input.memberId!!), Direction.CREDIT, input.amount),
+        )
     };
 
     /** 이 이벤트에 맞지 않는 입력이면 사유, 맞으면 null */
@@ -96,6 +112,7 @@ enum class LedgerEventType {
     abstract fun postings(input: PostingInput): List<Posting>
 
     companion object {
+        const val ORDINARY_DEPOSIT = "1100"
         const val CARD_RECEIVABLE = "1111"
         const val BANK_TRANSFER_RECEIVABLE = "1120"
         const val MOBILE_RECEIVABLE = "1130"

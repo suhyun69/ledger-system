@@ -364,6 +364,30 @@ class LedgerApiIntegrationTest(
             .andExpect { status { isBadRequest() } }
     }
 
+    test("예치금 충전: 보통예금 차변 / 회원 예치금 대변, 잔액 전기, 같은 eventId 는 한 번만, memberId 없으면 400") {
+        val memberId = 70_002L
+        fun balance1100() = jdbcTemplate.queryForObject(
+            "SELECT b.balance FROM ledger_balances b JOIN ledger_accounts a USING (account_id) WHERE a.account_code = '1100'",
+            Long::class.java,
+        )!!
+        val before1100 = balance1100()
+        val charge = """{"eventType":"DEPOSIT_CHARGED","eventId":"deposit_charge:t1","referenceId":"member:$memberId","effectiveAt":"2026-12-11T10:00:00+09:00","amount":20000,"memberId":$memberId}"""
+        post(charge).andExpect {
+            status { isCreated() }
+            jsonPath("$.entries[0].accountCode") { value("1100") }
+            jsonPath("$.entries[0].direction") { value("DEBIT") }
+            jsonPath("$.entries[1].accountName") { value("회원 예치금 (회원 #$memberId)") }
+            jsonPath("$.entries[1].direction") { value("CREDIT") }
+            jsonPath("$.entries[1].amount") { value(20_000) }
+        }
+        post(charge).andExpect { status { isOk() } }
+        mockMvc.get("/api/v1/ledger/accounts/members/$memberId").andExpect { jsonPath("$.balance") { value(20_000) } }
+        balance1100() shouldBe before1100 + 20_000
+
+        post(charge.replace(",\"memberId\":$memberId", "").replace("deposit_charge:t1", "deposit_charge:t2"))
+            .andExpect { status { isBadRequest() } }
+    }
+
     test("시스템 계정: 1100·1111·1120·1130·1140 자산, 2100 주문결제보관금, 4100 판매수수료 수익") {
         jdbcTemplate.queryForList("SELECT account_code, account_name, account_type FROM ledger_accounts WHERE owner_type IS NULL ORDER BY account_code")
             .map { "${it["account_code"]} ${it["account_name"]} ${it["account_type"]}" } shouldBe listOf(

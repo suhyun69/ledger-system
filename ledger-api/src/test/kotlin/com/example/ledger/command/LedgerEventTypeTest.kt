@@ -52,6 +52,16 @@ class LedgerEventTypeTest : FunSpec({
         type.validate(PostingInput(7_000, buyerId = 5)).shouldBeNull()
     }
 
+    test("예치금 충전: 1100 보통예금 차변 / 회원 예치금 대변, memberId 필수") {
+        val type = LedgerEventType.DEPOSIT_CHARGED
+        type.postings(PostingInput(20_000, memberId = 5)) shouldBe listOf(
+            Posting(AccountRef.System("1100"), Direction.DEBIT, 20_000),
+            Posting(AccountRef.Member(5), Direction.CREDIT, 20_000),
+        )
+        type.validate(PostingInput(20_000)).shouldNotBeNull()
+        type.validate(PostingInput(20_000, memberId = 5)).shouldBeNull()
+    }
+
     test("구매확정: 2100 차변 총액 / 회원 예치금 대변 총액-수수료, 4100 대변 수수료") {
         LedgerEventType.PURCHASE_CONFIRMED.postings(PostingInput(10_000, fee = 1_000, sellerId = 3)) shouldBe listOf(
             Posting(AccountRef.System("2100"), Direction.DEBIT, 10_000),
@@ -90,7 +100,7 @@ class LedgerEventTypeTest : FunSpec({
     }
 
     test("모든 이벤트의 분개는 차변 합 = 대변 합") {
-        val input = PostingInput(12_345, fee = 1_234, sellerId = 1, buyerId = 2)
+        val input = PostingInput(12_345, fee = 1_234, sellerId = 1, buyerId = 2, memberId = 3)
         LedgerEventType.entries.forEach { type ->
             val postings = type.postings(input)
             postings.filter { it.direction == Direction.DEBIT }.sumOf { it.amount } shouldBe
