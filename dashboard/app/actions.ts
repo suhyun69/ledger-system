@@ -1,7 +1,15 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { changeOrderStatus, createOrder, GatewayError, getAccountLedger, getAccounts, joinMember } from "@/lib/gateway";
+import {
+  changeOrderStatus,
+  createOrder,
+  GatewayError,
+  getAccountLedger,
+  getAccounts,
+  getMemberAccount,
+  joinMember,
+} from "@/lib/gateway";
 import { STATUS_LABEL } from "@/lib/order-rules";
 import type { AccountLedger, ActionState, LedgerAccount, OrderStatus } from "@/lib/types";
 
@@ -87,6 +95,18 @@ export async function loadAccountLedger(
 }
 
 const ACCOUNT_ENTRIES_SIZE = 50;
+
+/** 회원 모달의 예치금: 회원 예치금 계정(없으면 null) */
+export async function loadMemberDeposit(
+  memberId: number,
+): Promise<{ ok: true; account: LedgerAccount | null } | { ok: false; message: string }> {
+  if (!Number.isSafeInteger(memberId) || memberId <= 0) return { ok: false, message: "회원 id 가 올바르지 않습니다." };
+  try {
+    return { ok: true, account: await getMemberAccount(memberId) };
+  } catch (e) {
+    return { ok: false, message: errorMessage(e) };
+  }
+}
 
 /** 시산표: 모든 계정의 전기된 잔액과 조회 시각 */
 export async function loadTrialBalance(): Promise<

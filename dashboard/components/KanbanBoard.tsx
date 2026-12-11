@@ -212,7 +212,9 @@ function DetailModal({
     if (member) {
       title = `회원 #${member.id}`;
       color = "bg-nb-yellow";
-      content = <MemberDetail member={member} orders={orders} onOpenOrder={onOpenOrder} />;
+      content = (
+        <MemberDetail member={member} orders={orders} onOpenOrder={onOpenOrder} onOpenAccount={onOpenAccount} />
+      );
     }
   } else if (detail?.kind === "order") {
     const order = orders.find((o) => o.no === detail.no);

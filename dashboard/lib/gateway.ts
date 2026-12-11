@@ -63,6 +63,14 @@ export function getAccounts() {
   return call<LedgerAccount[]>("/api/v1/ledger/accounts");
 }
 
+/** 회원 예치금 계정과 잔액 (ledger_balances). 계정이 아직 없으면 null */
+export function getMemberAccount(memberId: number): Promise<LedgerAccount | null> {
+  return call<LedgerAccount>(`/api/v1/ledger/accounts/members/${memberId}`).catch((e: unknown) => {
+    if (e instanceof GatewayError && e.status === 404) return null;
+    throw e;
+  });
+}
+
 /** 계정과 잔액, 계정별 원장(최신 분개부터 size 건) */
 export async function getAccountLedger(accountId: number, size: number): Promise<AccountLedger> {
   const [account, entries] = await Promise.all([

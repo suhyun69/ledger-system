@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { loadAccountLedger } from "@/app/actions";
+import { loadAccountLedger, loadMemberDeposit } from "@/app/actions";
 import { ACCOUNT_TYPE_LABEL, amountOf, eventLabel, idOf } from "@/lib/ledger-labels";
 import { PAY_METHOD_LABEL } from "@/lib/order-rules";
-import type { AccountEntry, AccountLedger, LedgerEntry, LedgerTransaction, Member, Order, OrderHistory } from "@/lib/types";
+import type { AccountEntry, AccountLedger, LedgerAccount, LedgerEntry, LedgerTransaction, Member, Order, OrderHistory } from "@/lib/types";
 import { DirectionBadge } from "./DirectionBadge";
 import { shortTime, won } from "./format";
 import { HistoryForm } from "./forms";
@@ -101,14 +101,57 @@ function Timeline({
   );
 }
 
+type DepositLoad =
+  | { state: "loading" }
+  | { state: "error"; message: string }
+  | { state: "done"; account: LedgerAccount | null };
+
+/** 회원 예치금 잔액 (ledger_balances). 계정이 있으면 눌러서 계정 모달로 간다 */
+function MemberDeposit({ memberId, onOpenAccount }: { memberId: number; onOpenAccount: (id: number) => void }) {
+  const [load, setLoad] = useState<DepositLoad>({ state: "loading" });
+  useEffect(() => {
+    let alive = true;
+    loadMemberDeposit(memberId).then((r) => {
+      if (alive) setLoad(r.ok ? { state: "done", account: r.account } : { state: "error", message: r.message });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [memberId]);
+
+  if (load.state === "loading") return <span className="text-nb-ink/60">불러오는 중…</span>;
+  if (load.state === "error") return <span className="text-nb-ink/60">불러오지 못했어요. {load.message}</span>;
+  if (load.account === null) {
+    // 가입 때 계정 생성이 실패했거나 기능 추가 전 회원: 구매확정·계좌이체 취소 때 만들어진다
+    return (
+      <span>
+        <span className="font-mono">{won(0)}</span> <span className="text-xs text-nb-ink/60">(예치금 계정 없음)</span>
+      </span>
+    );
+  }
+  const account = load.account;
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenAccount(account.accountId)}
+      aria-label={`예치금 ${won(account.balance)}, 계정 상세 보기`}
+      className="cursor-pointer text-left font-mono font-bold underline decoration-2 underline-offset-2"
+    >
+      {won(account.balance)}
+    </button>
+  );
+}
+
 export function MemberDetail({
   member,
   orders,
   onOpenOrder,
+  onOpenAccount,
 }: {
   member: Member;
   orders: Order[];
   onOpenOrder: (no: number) => void;
+  onOpenAccount: (id: number) => void;
 }) {
   const bought = orders.filter((o) => o.buyerId === member.id);
   const sold = orders.filter((o) => o.sellerId === member.id);
@@ -119,6 +162,9 @@ export function MemberDetail({
           {member.id}
         </Row>
         <Row label="email">{member.email}</Row>
+        <Row label="예치금">
+          <MemberDeposit memberId={member.id} onOpenAccount={onOpenAccount} />
+        </Row>
         <Row label="created_at" mono>
           {fullTime(member.createdAt)}
         </Row>
