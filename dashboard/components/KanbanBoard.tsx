@@ -86,7 +86,7 @@ export function KanbanBoard({ data }: { data: BoardData }) {
 
   return (
     <>
-      <div className="grid items-start gap-6 md:grid-cols-3 2xl:grid-cols-5">
+      <div className="grid items-start gap-6 md:grid-cols-[repeat(5,minmax(14rem,1fr))] md:overflow-x-auto md:pr-2 md:pb-2">
         {COLUMNS.map((c) => {
           const shown = (body[c.key] as React.ReactNode[]).length;
           const isLedger = !c.add;
@@ -98,7 +98,7 @@ export function KanbanBoard({ data }: { data: BoardData }) {
               className="nb-box flex max-h-[calc(100vh-14rem)] min-h-64 flex-col bg-nb-paper"
             >
               <header className={`flex items-center gap-2 border-b-[3px] border-nb-ink px-4 py-3 ${c.color}`}>
-                <h2 id={`col-${c.key}`} className="font-display text-lg">
+                <h2 id={`col-${c.key}`} title={c.key} className="min-w-0 truncate font-display text-lg">
                   {c.key}
                 </h2>
                 {c.add ? (
