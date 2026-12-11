@@ -65,6 +65,16 @@ define wait_passing
 	echo ' FAILED'; echo "확인: make logs s=$(2)"; exit 1
 endef
 
+# ── HTTP 200 대기: $(1)=이름, $(2)=URL ──
+define wait_ok
+	@printf 'waiting for %-15s' "$(1)"; \
+	for i in $$(seq 1 60); do \
+		if curl -fs -o /dev/null $(2); then echo ' OK'; exit 0; fi; \
+		printf '.'; sleep 2; \
+	done; \
+	echo ' FAILED'; echo "확인: make logs s=$(1)"; exit 1
+endef
+
 wait:
 	$(call wait_up,config-service,http://localhost:8888/actuator/health)
 	$(call wait_up,member-api,http://localhost:8081/actuator/health)
@@ -74,3 +84,5 @@ wait:
 	$(call wait_passing,member-service,member-api)
 	$(call wait_passing,order-service,order-api)
 	$(call wait_passing,ledger-service,ledger-api)
+	$(call wait_ok,dashboard,http://localhost:3001)
+	@echo "Dashboard  : http://localhost:3001"

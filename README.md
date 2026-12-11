@@ -62,7 +62,13 @@ Next.js 칸반 보드(네오브루탈리즘)로 `member`, `orders`, `order_histo
 모든 호출은 Next.js 서버에서 gateway 로 갑니다. 비밀번호 없이, 고른 회원 id 를 `X-Member-Id` 로 보내 주문하고 상태를 바꿉니다.
 
 ```bash
-make up
+make up                                        # compose 의 dashboard 서비스로 함께 기동 → http://localhost:3001
+```
+
+화면을 고치며 볼 때는 compose 의 dashboard 를 멈추고 dev 서버를 띄웁니다 (포트 3001 이 겹치므로).
+
+```bash
+docker compose stop dashboard
 (cd dashboard && npm install && npm run dev)   # http://localhost:3001
 ```
 
@@ -73,7 +79,7 @@ make up
 | 서비스 | 호스트 포트 | 비고 |
 |---|---|---|
 | gateway | 8080 | 유일한 외부 진입점. Swagger UI `http://localhost:8080/swagger-ui.html` |
-| dashboard | 3001 | `npm run dev` (compose 밖에서 실행) |
+| dashboard | 3001 | `make up` 으로 함께 기동. 개발 중엔 `npm run dev` |
 | member-api | 8081 | 로컬 디버깅용. 운영에서는 외부 노출 금지 |
 | order-api | 8082 | 로컬 디버깅용. 운영에서는 외부 노출 금지 |
 | ledger-api | 8083 | 로컬 디버깅용. 운영에서는 외부 노출 금지 |

@@ -223,6 +223,16 @@ services:
       <<: *spring-healthcheck
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
 
+  dashboard:
+    build: ./dashboard
+    depends_on:
+      gateway:
+        condition: service_started
+    environment:
+      GATEWAY_URL: http://gateway:8080   # Next.js 서버에서만 호출
+    ports:
+      - "3001:3001"
+
   # ───────────────────────────── 관측성 (profile: observability) ─────────────────────────────
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.166.0
