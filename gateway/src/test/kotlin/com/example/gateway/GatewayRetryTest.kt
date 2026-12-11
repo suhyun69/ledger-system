@@ -3,13 +3,11 @@ package com.example.gateway
 import com.example.gateway.support.MemberServiceStub
 import com.example.gateway.support.MemberServiceStub.Companion.json
 import com.example.gateway.support.MemberServiceStubConfig
-import com.example.gateway.support.TestTokens
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient
 import org.springframework.context.annotation.Import
-import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
@@ -28,7 +26,6 @@ class GatewayRetryTest(
         stub.respond("GET", "/api/v1/members/1") { json(503, """{"status":503}""") }
 
         client.get().uri("/api/v1/members/1")
-            .header(HttpHeaders.AUTHORIZATION, "Bearer ${TestTokens.user()}")
             .exchange()
             .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
 
@@ -42,7 +39,6 @@ class GatewayRetryTest(
         }
 
         client.get().uri("/api/v1/members/2")
-            .header(HttpHeaders.AUTHORIZATION, "Bearer ${TestTokens.user()}")
             .exchange()
             .expectStatus().isOk
 
@@ -54,7 +50,7 @@ class GatewayRetryTest(
 
         client.post().uri("/api/v1/members/join")
             .contentType(MediaType.APPLICATION_JSON)
-            .bodyValue("""{"email":"a@example.com","password":"password123"}""")
+            .bodyValue("""{"email":"a@example.com"}""")
             .exchange()
             .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
 

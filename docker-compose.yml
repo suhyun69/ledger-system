@@ -120,12 +120,8 @@ services:
       CONSUL_HOST: consul
       KAFKA_BROKERS: kafka:9092
       OTLP_ENDPOINT: http://otel-collector:4318
-      # 값 없이 선언: 호스트 셸에 있을 때만 전달된다
-      JWT_SECRET:
-      ADMIN_EMAIL:
-      ADMIN_PASSWORD:
     ports:
-      - "8081:8080"   # 로컬 디버깅용. 운영에서는 외부 노출 금지 (X-Member-Id 를 신뢰하기 때문)
+      - "8081:8080"   # 로컬 디버깅용
     healthcheck:
       <<: *spring-healthcheck
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
@@ -177,7 +173,6 @@ services:
       CONSUL_HOST: consul
       KAFKA_BROKERS: kafka:9092
       OTLP_ENDPOINT: http://otel-collector:4318
-      JWT_SECRET:
     ports:
       - "8080:8080"   # 유일한 외부 진입점
     healthcheck:

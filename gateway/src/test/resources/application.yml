@@ -17,7 +17,6 @@ spring:
             connect-timeout: 1000
             response-timeout: 5s
           default-filters:
-            - AuthenticationFilter
             - name: Retry
               args:
                 retries: 3
@@ -44,18 +43,6 @@ spring:
               uri: lb://order-service
               predicates:
                 - Path=/api/v1/orders/**, /api/v1/admin/orders/**
-
-security:
-  public-paths:
-    - /api/v1/members/join
-    - /api/v1/members/login
-    - /*/v3/api-docs
-  required-roles:
-    - path: /api/v1/admin/**
-      role: ADMIN
-
-jwt:
-  secret: test-secret-key-for-gateway-tests-at-least-32-bytes!!
 
 management:
   tracing:

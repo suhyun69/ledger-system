@@ -1,5 +1,12 @@
 # member MSA 설계서
 
+> **변경 (2026-12-11): 인증·인가 제거.** 이 문서의 로그인·JWT·BCrypt·비밀번호·역할(ADMIN/USER)·관리자 계정·gateway 인증 필터 설명은 더 이상 유효하지 않습니다.
+> - member: `password`, `roles` 컬럼 삭제(`V2__drop_member_auth.sql`). 가입은 `{"email"}` 만 받고, `/api/v1/members/login` 은 없습니다. `MemberView` 는 `id, email, createdAt, updatedAt`.
+> - gateway: 인증 필터·`security.*`·`jwt.*` 설정 삭제. 라우팅·재시도만 합니다. 클라이언트가 보낸 `X-Member-Id` 를 그대로 전달합니다(검증하지 않음).
+> - `/api/v1/admin/**` 경로는 그대로이며 역할 확인 없이 열려 있습니다.
+> - `X-Member-Id` 가 필요한 API 에 헤더가 없으면 `400` (이전 `401`).
+> - 메트릭 `member.login` 과 Grafana 로그인 패널 삭제. `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` 환경변수 삭제.
+
 > 이 문서만으로 프로젝트 전체를 처음부터 생성할 수 있도록 작성한 구현 명세입니다.
 > 구현하는 사람(또는 AI 세션)은 **11장 구현 순서**대로 진행하고, **12장 완료 기준**을 모두 통과시키면 됩니다.
 > 문서에 적힌 이름(디렉토리, 패키지, 서비스명, 경로, 포트, 컬럼명)은 그대로 사용합니다.

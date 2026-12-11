@@ -1,0 +1,72 @@
+import "server-only";
+import type { BoardData, Member, Order, OrderHistory, Page } from "./types";
+
+// 모든 호출은 gateway(유일한 외부 진입점)를 거친다. 인증이 없으므로 회원은 X-Member-Id 헤더로 알린다.
+const GATEWAY_URL = process.env.GATEWAY_URL ?? "http://localhost:8080";
+const MEMBER_ID_HEADER = "X-Member-Id";
+
+export class GatewayError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function call<T>(path: string, init: RequestInit & { memberId?: number } = {}): Promise<T> {
+  const { memberId, headers, ...rest } = init;
+  let res: Response;
+  try {
+    res = await fetch(`${GATEWAY_URL}${path}`, {
+      ...rest,
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        ...(memberId ? { [MEMBER_ID_HEADER]: String(memberId) } : {}),
+        ...headers,
+      },
+    });
+  } catch {
+    throw new GatewayError(0, `gateway(${GATEWAY_URL})에 연결할 수 없습니다. make up 으로 스택을 띄웠는지 확인하세요.`);
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+    throw new GatewayError(res.status, body?.message ?? body?.error ?? `${res.status} ${res.statusText}`);
+  }
+  return (await res.json()) as T;
+}
+
+export async function getBoardData(): Promise<BoardData> {
+  const [members, orders, histories] = await Promise.all([
+    call<Page<Member>>("/api/v1/admin/members?page=0&size=100"),
+    call<Page<Order>>("/api/v1/admin/orders?page=0&size=100"),
+    call<Page<OrderHistory>>("/api/v1/admin/orders/histories?page=0&size=100"),
+  ]);
+  return { members, orders, histories };
+}
+
+export function joinMember(email: string) {
+  return call<{ id: number }>("/api/v1/members/join", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+/** buyerId 가 구매자로 주문한다 */
+export function createOrder(buyerId: number, body: { sellerId: number; payMethod: string; totalAmount: number }) {
+  return call<{ orderNo: number; totalAmount: number; amount: number; fee: number }>("/api/v1/orders", {
+    method: "POST",
+    memberId: buyerId,
+    body: JSON.stringify(body),
+  });
+}
+
+/** actorId(구매자 또는 판매자)가 상태를 바꾼다. 누가 바꿀 수 있는지는 order-api 가 판단한다. */
+export function changeOrderStatus(actorId: number, orderNo: number, status: string, reason: string | null) {
+  return call<{ orderNo: number; status: string }>(`/api/v1/orders/${orderNo}/status`, {
+    method: "POST",
+    memberId: actorId,
+    body: JSON.stringify({ status, reason }),
+  });
+}

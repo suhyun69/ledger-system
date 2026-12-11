@@ -17,7 +17,7 @@ class AdminMemberQueryController(
     private val memberQueryService: MemberQueryService,
 ) {
 
-    @Operation(summary = "회원 목록 (ADMIN)", description = "size 는 최대 100")
+    @Operation(summary = "회원 목록", description = "size 는 최대 100")
     @GetMapping
     fun getMembers(
         @RequestParam(defaultValue = "0") page: Int,

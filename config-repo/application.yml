@@ -22,9 +22,6 @@ spring:
   reactor:
     context-propagation: auto     # gateway(WebFlux)에서 traceId 를 MDC 로 전달
 
-jwt:
-  secret: ${JWT_SECRET}           # 기본값 없음. dev 는 application-dev.yml 에서 기본값 제공
-
 management:
   endpoints:
     web:

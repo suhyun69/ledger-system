@@ -19,9 +19,9 @@ class MemberQueryController(
     private val memberQueryService: MemberQueryService,
 ) {
 
-    @Operation(summary = "내 정보 조회")
+    @Operation(summary = "내 정보 조회", description = "X-Member-Id 헤더의 회원 (인증 없음: 호출자가 직접 보낸다)")
     @GetMapping("/me")
-    fun me(@Parameter(hidden = true) @RequestHeader(MEMBER_ID_HEADER) memberId: Long): MemberView =
+    fun me(@Parameter(description = "회원 id") @RequestHeader(MEMBER_ID_HEADER) memberId: Long): MemberView =
         memberQueryService.getMember(memberId)
 
     @Operation(summary = "회원 조회")

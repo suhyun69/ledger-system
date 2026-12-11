@@ -37,13 +37,19 @@ class OrderQueryService(
             orderQueryMapper.findAll(status, offset, limit) to orderQueryMapper.count(status)
         }
 
+    /** 관리자용 전체 변경 이력 (최신순). */
+    fun getAllHistories(page: Int, size: Int): PageResponse<OrderHistoryView> =
+        paged(page, size) { offset, limit ->
+            orderQueryMapper.findAllHistories(offset, limit) to orderQueryMapper.countHistories()
+        }
+
     private fun findAccessible(orderNo: Long, memberId: Long): OrderView {
         val order = orderQueryMapper.findByNo(orderNo) ?: throw OrderNotFoundException(orderNo)
         if (memberId != order.buyerId && memberId != order.sellerId) throw OrderAccessDeniedException()
         return order
     }
 
-    private fun paged(page: Int, size: Int, query: (offset: Long, limit: Int) -> Pair<List<OrderView>, Long>): PageResponse<OrderView> {
+    private fun <T> paged(page: Int, size: Int, query: (offset: Long, limit: Int) -> Pair<List<T>, Long>): PageResponse<T> {
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, MAX_PAGE_SIZE)
         val (content, total) = query(safePage.toLong() * safeSize, safeSize)

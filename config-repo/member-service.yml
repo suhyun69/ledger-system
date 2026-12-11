@@ -18,10 +18,3 @@ mybatis:
   mapper-locations: classpath:mapper/**/*.xml
   configuration:
     map-underscore-to-camel-case: true
-
-jwt:
-  expiration: ${JWT_EXPIRATION:PT1H}
-
-admin:
-  email: ${ADMIN_EMAIL:}
-  password: ${ADMIN_PASSWORD:}

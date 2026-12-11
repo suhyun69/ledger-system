@@ -1,5 +1,9 @@
 # order MSA 설계서
 
+> **변경 (2026-12-11): 인증·인가 제거.** gateway 가 JWT 검증과 역할 확인을 하지 않습니다. order-api 는 여전히 `X-Member-Id` 로 요청 회원을 알지만, 이제 호출자가 직접 보내며 검증되지 않습니다.
+> 헤더가 없으면 `400`(이전 `401`), Swagger 에 `X-Member-Id` 헤더 파라미터가 보이고 `bearerAuth` 는 없습니다. 구매자/판매자 전이 규칙과 주문 당사자 확인은 그대로입니다.
+> `/api/v1/admin/orders/**` 는 역할 확인 없이 열려 있습니다. 회원 응답에서 `roles` 가 빠져 `MemberResponse` 는 `id` 만 받습니다.
+
 > `member-api` 와 같은 방식으로 `order-api` 를 추가하기 위한 구현 명세입니다.
 > 공통 사항(기술 스택 버전, 로그 설정, Dockerfile 형식, config-service 동작)은 [member MSA 설계서](member-msa-design.md)를 따르며, 여기서는 **다른 점과 추가되는 것**만 적습니다.
 > 구현하는 사람(또는 AI 세션)은 **12장 구현 순서**대로 진행하고, **13장 완료 기준**을 모두 통과시키면 됩니다.
@@ -436,6 +440,7 @@ data class OrderView(
 
 data class OrderHistoryView(
     val id: Long,
+    val orderNo: Long,
     val fromStatus: OrderStatus?,
     val toStatus: OrderStatus,
     val changedBy: Long,
@@ -455,6 +460,8 @@ interface OrderQueryMapper {
     fun findAll(@Param("status") status: OrderStatus?, @Param("offset") offset: Long, @Param("limit") limit: Int): List<OrderView>
     fun count(@Param("status") status: OrderStatus?): Long
     fun findHistories(orderNo: Long): List<OrderHistoryView>
+    fun findAllHistories(@Param("offset") offset: Long, @Param("limit") limit: Int): List<OrderHistoryView>  // 최신순
+    fun countHistories(): Long
 }
 ```
 
@@ -475,6 +482,7 @@ interface OrderQueryMapper {
 | GET | `/api/v1/orders/{orderNo}` | 인증만 (주문 당사자) | query | - | `200` `OrderView` |
 | GET | `/api/v1/orders/{orderNo}/histories` | 인증만 (주문 당사자) | query | - | `200` `List<OrderHistoryView>` |
 | GET | `/api/v1/admin/orders?status=PAID&page=0&size=20` | ADMIN | query | `status` 선택 | `200` `PageResponse<OrderView>` |
+| GET | `/api/v1/admin/orders/histories?page=0&size=20` | ADMIN | query | - | `200` `PageResponse<OrderHistoryView>` (전체 이력, 최신순. dashboard 용) |
 
 DTO:
 

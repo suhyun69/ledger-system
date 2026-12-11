@@ -5,6 +5,7 @@ import java.time.LocalDateTime
 
 data class OrderHistoryView(
     val id: Long,
+    val orderNo: Long,
     val fromStatus: OrderStatus?,
     val toStatus: OrderStatus,
     val changedBy: Long,

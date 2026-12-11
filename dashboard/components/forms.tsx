@@ -1,0 +1,272 @@
+"use client";
+
+import { useActionState, useEffect, useMemo, useRef, useState } from "react";
+import { addHistory, addMember, addOrder } from "@/app/actions";
+import { feeOf, nextStatuses, PAY_METHOD_LABEL, STATUS_LABEL } from "@/lib/order-rules";
+import type { ActionState, Member, Order, OrderStatus, PayMethod } from "@/lib/types";
+import { won } from "./format";
+import { StatusBadge } from "./StatusBadge";
+
+const INITIAL: ActionState = { ok: false, message: null, seq: 0 };
+
+/** 성공하면 onDone 을 부른다 (모달 닫기). */
+function useFormAction(
+  action: (prev: ActionState, form: FormData) => Promise<ActionState>,
+  onDone: (message: string) => void,
+) {
+  const [state, formAction, pending] = useActionState(action, INITIAL);
+  const handled = useRef(0); // 같은 결과(seq)로 onDone 을 두 번 부르지 않는다
+  useEffect(() => {
+    if (state.ok && state.message && handled.current !== state.seq) {
+      handled.current = state.seq;
+      onDone(state.message);
+    }
+  }, [state, onDone]);
+  return { state, formAction, pending };
+}
+
+function Field({ label, htmlFor, children, hint }: { label: string; htmlFor: string; children: React.ReactNode; hint?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={htmlFor} className="text-sm font-bold">
+        {label}
+      </label>
+      {children}
+      {hint && <p className="text-xs font-semibold text-nb-ink/70">{hint}</p>}
+    </div>
+  );
+}
+
+function Submit({ pending, color, children }: { pending: boolean; color: string; children: React.ReactNode }) {
+  return (
+    <button type="submit" disabled={pending} className={`nb-press mt-2 w-full px-4 py-2.5 font-display text-lg ${color}`}>
+      {pending ? "처리 중…" : children}
+    </button>
+  );
+}
+
+function ErrorMessage({ state }: { state: ActionState }) {
+  if (state.ok || !state.message) return null;
+  return (
+    <p role="alert" className="border-[3px] border-nb-ink bg-nb-red px-3 py-2 text-sm font-bold">
+      {state.message}
+    </p>
+  );
+}
+
+function Empty({ children }: { children: React.ReactNode }) {
+  return <p className="border-[3px] border-dashed border-nb-ink bg-nb-bg p-4 text-sm font-semibold">{children}</p>;
+}
+
+// ── member ─────────────────────────────────────────────
+
+export function MemberForm({ onDone }: { onDone: (message: string) => void }) {
+  const { state, formAction, pending } = useFormAction(addMember, onDone);
+  return (
+    <form action={formAction} className="flex flex-col gap-4">
+      <Field label="이메일" htmlFor="m-email">
+        <input id="m-email" name="email" type="email" required data-autofocus className="nb-field" placeholder="user@example.com" />
+      </Field>
+      <ErrorMessage state={state} />
+      <Submit pending={pending} color="bg-nb-yellow">
+        회원 가입
+      </Submit>
+    </form>
+  );
+}
+
+// ── orders ─────────────────────────────────────────────
+
+export function OrderForm({ members, onDone }: { members: Member[]; onDone: (message: string) => void }) {
+  const { state, formAction, pending } = useFormAction(addOrder, onDone);
+  const [buyerId, setBuyerId] = useState<number>(members[0]?.id ?? 0);
+  const sellers = members.filter((m) => m.id !== buyerId);
+  const [sellerId, setSellerId] = useState<number>(sellers[0]?.id ?? 0);
+  const [total, setTotal] = useState("10000");
+  const totalNumber = Number(total);
+  const preview = Number.isSafeInteger(totalNumber) && totalNumber > 0 ? feeOf(totalNumber) : null;
+
+  if (members.length < 2) return <Empty>주문하려면 회원이 2명 이상 필요합니다. member 칸에서 먼저 추가하세요.</Empty>;
+
+  return (
+    <form action={formAction} className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="구매자" htmlFor="o-buyer">
+          <select
+            id="o-buyer"
+            name="buyerId"
+            data-autofocus
+            className="nb-field"
+            value={buyerId}
+            onChange={(e) => {
+              const id = Number(e.target.value);
+              setBuyerId(id);
+              if (id === sellerId) setSellerId(members.find((m) => m.id !== id)?.id ?? 0);
+            }}
+          >
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                #{m.id} {m.email}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="판매자" htmlFor="o-seller">
+          <select id="o-seller" name="sellerId" className="nb-field" value={sellerId} onChange={(e) => setSellerId(Number(e.target.value))}>
+            {sellers.map((m) => (
+              <option key={m.id} value={m.id}>
+                #{m.id} {m.email}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="결제수단" htmlFor="o-pay">
+          <select id="o-pay" name="payMethod" className="nb-field" defaultValue="CARD">
+            {(Object.keys(PAY_METHOD_LABEL) as PayMethod[]).map((p) => (
+              <option key={p} value={p}>
+                {PAY_METHOD_LABEL[p]}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="결제 총액 (원)" htmlFor="o-total">
+          <input
+            id="o-total"
+            name="totalAmount"
+            type="number"
+            min={1}
+            step={1}
+            required
+            value={total}
+            onChange={(e) => setTotal(e.target.value)}
+            className="nb-field font-mono"
+          />
+        </Field>
+      </div>
+      <div className="grid grid-cols-2 border-[3px] border-nb-ink bg-nb-bg text-sm font-bold" aria-live="polite">
+        <div className="border-r-[3px] border-nb-ink px-3 py-2">
+          수수료 10%
+          <p className="font-mono text-base">{preview ? won(preview.fee) : "-"}</p>
+        </div>
+        <div className="px-3 py-2">
+          저장 금액 (amount)
+          <p className="font-mono text-base">{preview ? won(preview.amount) : "-"}</p>
+        </div>
+      </div>
+      <ErrorMessage state={state} />
+      <Submit pending={pending} color="bg-nb-pink">
+        주문 생성
+      </Submit>
+    </form>
+  );
+}
+
+// ── order_histories (= 주문 상태 변경) ────────────────────
+
+/**
+ * 주문 상태 변경 폼 (변경 이력이 한 줄 추가된다).
+ * fixedOrderNo 를 주면 그 주문만 바꾸는 모드 (주문 상세 모달용): 주문 선택칸을 숨긴다.
+ */
+export function HistoryForm({
+  orders,
+  emailOf,
+  onDone,
+  fixedOrderNo,
+}: {
+  orders: Order[];
+  emailOf: (id: number) => string;
+  onDone: (message: string) => void;
+  fixedOrderNo?: number;
+}) {
+  const { state, formAction, pending } = useFormAction(addHistory, onDone);
+  const open = useMemo(() => orders.filter((o) => nextStatuses(o.status).length > 0), [orders]);
+  const [orderNo, setOrderNo] = useState<number>(fixedOrderNo ?? open[0]?.no ?? 0);
+  const order = open.find((o) => o.no === orderNo);
+  const options = order ? nextStatuses(order.status) : [];
+  const [to, setTo] = useState<OrderStatus | undefined>(options[0]?.to);
+  const choice = options.find((o) => o.to === to) ?? options[0];
+  const actorId = order && choice ? (choice.actor === "BUYER" ? order.buyerId : order.sellerId) : 0;
+
+  if (fixedOrderNo !== undefined && !order) {
+    const final = orders.find((o) => o.no === fixedOrderNo);
+    return <Empty>{final ? `${STATUS_LABEL[final.status]} 은(는) 최종 상태라 더 바꿀 수 없어요.` : "주문을 찾을 수 없어요."}</Empty>;
+  }
+  if (open.length === 0) return <Empty>상태를 바꿀 수 있는 주문이 없습니다. orders 칸에서 먼저 주문을 추가하세요.</Empty>;
+
+  return (
+    <form action={formAction} className="flex flex-col gap-4">
+      <input type="hidden" name="actorId" value={actorId || ""} />
+      {fixedOrderNo !== undefined ? (
+        <input type="hidden" name="orderNo" value={fixedOrderNo} />
+      ) : (
+        <Field label="주문" htmlFor="h-order">
+          <select
+            id="h-order"
+            name="orderNo"
+            data-autofocus
+            className="nb-field"
+            value={orderNo}
+            onChange={(e) => {
+              const no = Number(e.target.value);
+              setOrderNo(no);
+              const next = open.find((o) => o.no === no);
+              setTo(next ? nextStatuses(next.status)[0]?.to : undefined);
+            }}
+          >
+            {open.map((o) => (
+              <option key={o.no} value={o.no}>
+                #{o.no} · {STATUS_LABEL[o.status]} · {won(o.totalAmount)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1.5 text-sm font-bold">
+          바꿀 상태 {order && <span className="font-normal">(현재 <StatusBadge status={order.status} />)</span>}
+        </legend>
+        <div className="flex flex-wrap gap-2">
+          {options.map((o) => (
+            <label
+              key={o.to}
+              className={`nb-press cursor-pointer px-3 py-1.5 text-sm font-bold has-[:checked]:bg-nb-blue ${choice?.to === o.to ? "bg-nb-blue" : "bg-nb-paper"}`}
+            >
+              <input
+                type="radio"
+                name="status"
+                value={o.to}
+                checked={choice?.to === o.to}
+                onChange={() => setTo(o.to)}
+                className="sr-only"
+              />
+              {STATUS_LABEL[o.to]}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {choice && order && (
+        <p className="border-[3px] border-nb-ink bg-nb-paper px-3 py-2 text-xs font-semibold">
+          {STATUS_LABEL[choice.to]} 은(는) {choice.actor === "BUYER" ? "구매자" : "판매자"}가 바꿉니다 ·{" "}
+          <span className="font-mono">
+            #{actorId} {emailOf(actorId)}
+          </span>
+        </p>
+      )}
+
+      {/* 주문 상세 모달(fixedOrderNo)에서는 사유를 받지 않는다 */}
+      {fixedOrderNo === undefined && (
+        <Field label="사유 (선택)" htmlFor="h-reason">
+          <input id="h-reason" name="reason" maxLength={255} className="nb-field" placeholder="예: 카드 결제 완료" />
+        </Field>
+      )}
+      <ErrorMessage state={state} />
+      <Submit pending={pending} color="bg-nb-blue">
+        상태 변경 (이력 추가)
+      </Submit>
+    </form>
+  );
+}

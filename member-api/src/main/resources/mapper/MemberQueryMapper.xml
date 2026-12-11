@@ -6,21 +6,19 @@
         <constructor>
             <idArg column="id" javaType="_long" name="id"/> <!-- _long = 원시 long (MyBatis 별칭 "long" 은 java.lang.Long) -->
             <arg column="email" javaType="string" name="email"/>
-            <arg column="roles" javaType="java.util.Set" name="roles"
-                 typeHandler="com.example.member.query.mapper.RoleSetTypeHandler"/>
             <arg column="created_at" javaType="java.time.LocalDateTime" name="createdAt"/>
             <arg column="updated_at" javaType="java.time.LocalDateTime" name="updatedAt"/>
         </constructor>
     </resultMap>
 
     <select id="findById" resultMap="memberView">
-        SELECT id, email, roles, created_at, updated_at
+        SELECT id, email, created_at, updated_at
         FROM member
         WHERE id = #{id}
     </select>
 
     <select id="findAll" resultMap="memberView">
-        SELECT id, email, roles, created_at, updated_at
+        SELECT id, email, created_at, updated_at
         FROM member
         ORDER BY id DESC
         LIMIT #{limit} OFFSET #{offset}

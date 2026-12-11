@@ -44,11 +44,6 @@ dependencies {
     implementation("org.springframework.cloud:spring-cloud-starter-config")
     implementation("org.springframework.cloud:spring-cloud-starter-bus-kafka")
 
-    implementation("org.springframework.security:spring-security-crypto")  // BCrypt 만 사용 (Spring Security 전체 X)
-    implementation("io.jsonwebtoken:jjwt-api:0.13.0")
-    runtimeOnly("io.jsonwebtoken:jjwt-impl:0.13.0")
-    runtimeOnly("io.jsonwebtoken:jjwt-jackson:0.13.0")
-
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-api:3.2.1") // UI 없이 /v3/api-docs 만
 
     // 관측성

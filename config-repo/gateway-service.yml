@@ -15,7 +15,6 @@ spring:
             connect-timeout: 1000
             response-timeout: 5s
           default-filters:
-            - AuthenticationFilter
             - name: Retry
               args:
                 retries: 3
@@ -54,15 +53,6 @@ spring:
               metadata:
                 response-timeout: 10000
                 connect-timeout: 2000
-
-security:
-  public-paths:
-    - /api/v1/members/join
-    - /api/v1/members/login
-    - /*/v3/api-docs
-  required-roles:
-    - path: /api/v1/admin/**
-      role: ADMIN
 
 springdoc:
   swagger-ui:

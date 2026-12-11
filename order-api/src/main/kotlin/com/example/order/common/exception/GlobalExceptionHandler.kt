@@ -50,7 +50,7 @@ class GlobalExceptionHandler {
 
     @ExceptionHandler(MissingRequestHeaderException::class)
     fun handleMissingHeader(e: MissingRequestHeaderException, request: HttpServletRequest): ResponseEntity<ErrorResponse> =
-        respond(HttpStatus.UNAUTHORIZED, "인증 정보가 없습니다.", request)
+        respond(HttpStatus.BAD_REQUEST, "${e.headerName} 헤더가 필요합니다.", request)
 
     private fun respond(status: HttpStatus, message: String, request: HttpServletRequest) =
         ResponseEntity.status(status).body(

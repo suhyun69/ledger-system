@@ -162,7 +162,7 @@ class OrderApiIntegrationTest(
         change(orderNo, buyer, "CANCELLED").andExpect { status { isOk() } }
     }
 
-    test("입력 검증: totalAmount 0, 필드 누락, 잘못된 enum 은 400 / X-Member-Id 없으면 401") {
+    test("입력 검증: totalAmount 0, 필드 누락, 잘못된 enum, X-Member-Id 누락은 400") {
         create(totalAmount = 0).andExpect { status { isBadRequest() } }
         mockMvc.post("/api/v1/orders") {
             header(MEMBER_ID_HEADER, buyer)
@@ -177,7 +177,10 @@ class OrderApiIntegrationTest(
         mockMvc.post("/api/v1/orders") {
             contentType = MediaType.APPLICATION_JSON
             content = """{"sellerId":$seller,"payMethod":"CARD","totalAmount":1000}"""
-        }.andExpect { status { isUnauthorized() } }
+        }.andExpect {
+            status { isBadRequest() }
+            jsonPath("$.message") { value("X-Member-Id 헤더가 필요합니다.") }
+        }
     }
 
     test("내 주문 목록: as=BUYER / as=SELLER, 관리자 목록 status 필터와 size 제한") {
@@ -201,12 +204,26 @@ class OrderApiIntegrationTest(
         }
     }
 
-    test("/v3/api-docs: Order API, bearerAuth, totalAmount 요청 필드") {
+    test("관리자 전체 이력: 최신순, orderNo 포함") {
+        val orderNo = createdOrderNo()
+        change(orderNo, buyer, "PAID").andExpect { status { isOk() } }
+
+        mockMvc.get("/api/v1/admin/orders/histories?size=1").andExpect {
+            status { isOk() }
+            jsonPath("$.size") { value(1) }
+            jsonPath("$.content[0].orderNo") { value(orderNo) }
+            jsonPath("$.content[0].fromStatus") { value("CREATED") }
+            jsonPath("$.content[0].toStatus") { value("PAID") }
+        }
+    }
+
+    test("/v3/api-docs: Order API, 보안 스킴 없음, X-Member-Id 헤더 파라미터, totalAmount 요청 필드") {
         mockMvc.get("/v3/api-docs").andExpect {
             status { isOk() }
             jsonPath("$.info.title") { value("Order API") }
             jsonPath("$.servers[0].url") { value("/") }
-            jsonPath("$.components.securitySchemes.bearerAuth.scheme") { value("bearer") }
+            jsonPath("$.components.securitySchemes") { doesNotExist() }
+            jsonPath("$.paths['/api/v1/orders'].post.parameters[0].name") { value("X-Member-Id") }
             jsonPath("$.components.schemas.CreateOrderRequest.properties.totalAmount") { exists() }
         }
     }

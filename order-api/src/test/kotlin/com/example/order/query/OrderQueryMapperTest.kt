@@ -64,6 +64,12 @@ class OrderQueryMapperTest(
         histories.map { it.toStatus } shouldBe listOf(OrderStatus.CREATED, OrderStatus.PAID)
         histories.map { it.reason } shouldBe listOf(null, "결제")
         histories.all { it.changedBy == 102L } shouldBe true
+        histories.all { it.orderNo == order.no } shouldBe true
+
+        val latest = mapper.findAllHistories(offset = 0, limit = 1).single()
+        latest.toStatus shouldBe OrderStatus.PAID
+        latest.orderNo shouldBe order.no
+        mapper.countHistories() shouldBeGreaterThanOrEqual 2L
     }
 
     test("구매자·판매자별 목록은 no 내림차순 + limit/offset, count") {

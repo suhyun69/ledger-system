@@ -23,4 +23,8 @@ interface OrderQueryMapper {
     fun count(@Param("status") status: OrderStatus?): Long
 
     fun findHistories(orderNo: Long): List<OrderHistoryView>
+
+    fun findAllHistories(@Param("offset") offset: Long, @Param("limit") limit: Int): List<OrderHistoryView>
+
+    fun countHistories(): Long
 }

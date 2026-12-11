@@ -4,7 +4,7 @@
 설계는 [docs/member-msa-design.md](docs/member-msa-design.md), [docs/order-msa-design.md](docs/order-msa-design.md) 를 참고하세요.
 
 ```
-Client ──→ gateway:8080 ──(JWT 검증·역할 인가)──┬─ lb://member-service ─→ member-api ──→ member-db
+Client ──→ gateway:8080 ──(라우팅만, 인증 없음)──┬─ lb://member-service ─→ member-api ──→ member-db
                 │                                └─ lb://order-service ──→ order-api ───→ order-db
                 │                                                             │ (판매자 확인: Feign + 재시도 + 서킷브레이커)
                 │                                                             └──────→ member-api
@@ -14,9 +14,9 @@ Client ──→ gateway:8080 ──(JWT 검증·역할 인가)──┬─ lb:/
 
 | 구성 | 기술 |
 |---|---|
-| member-api | Spring MVC, CQRS (쓰기 JPA / 읽기 MyBatis), PostgreSQL + Flyway, JWT 발급 |
+| member-api | Spring MVC, CQRS (쓰기 JPA / 읽기 MyBatis), PostgreSQL + Flyway |
 | order-api | Spring MVC, CQRS (쓰기 JPA / 읽기 MyBatis), PostgreSQL + Flyway, 주문·이력 단일 트랜잭션, 수수료 10%, OpenFeign + Resilience4j |
-| gateway | Spring Cloud Gateway (WebFlux), JWT 검증, `X-Member-Id` 전달, Swagger UI |
+| gateway | Spring Cloud Gateway (WebFlux), 라우팅·재시도, Swagger UI |
 | config-service | Spring Cloud Config Server (로컬 `native`, 운영 `git` + `/monitor`) + Bus(Kafka) |
 | 관측성 | OpenTelemetry → OTel Collector → Tempo / Loki, Prometheus, Grafana |
 
@@ -52,11 +52,24 @@ make clean     # 중지 + 볼륨 삭제
 (cd gateway && ./gradlew test)
 ```
 
+## 대시보드 (`dashboard/`)
+
+Next.js 칸반 보드(네오브루탈리즘)로 `member`, `orders`, `order_histories` 를 카드로 보고, 칸 이름 옆 `+` 로 데이터를 추가합니다.
+모든 호출은 Next.js 서버에서 gateway 로 갑니다. 비밀번호 없이, 고른 회원 id 를 `X-Member-Id` 로 보내 주문하고 상태를 바꿉니다.
+
+```bash
+make up
+(cd dashboard && npm install && npm run dev)   # http://localhost:3001
+```
+
+설정은 `dashboard/.env.example` 참고 (`GATEWAY_URL`).
+
 ## 포트
 
 | 서비스 | 호스트 포트 | 비고 |
 |---|---|---|
 | gateway | 8080 | 유일한 외부 진입점. Swagger UI `http://localhost:8080/swagger-ui.html` |
+| dashboard | 3001 | `npm run dev` (compose 밖에서 실행) |
 | member-api | 8081 | 로컬 디버깅용. 운영에서는 외부 노출 금지 |
 | order-api | 8082 | 로컬 디버깅용. 운영에서는 외부 노출 금지 |
 | config-service | 8888 | `curl localhost:8888/member-service/dev` |
@@ -72,39 +85,35 @@ make clean     # 중지 + 볼륨 삭제
 
 ## API
 
-| 메서드 | 경로 | 인증 | 설명 |
+인증·인가는 없습니다. 회원이 필요한 API 는 호출자가 회원 id 를 `X-Member-Id` 헤더로 직접 보냅니다(검증하지 않음). 로컬 개발·예제용입니다.
+
+| 메서드 | 경로 | `X-Member-Id` | 설명 |
 |---|---|---|---|
-| POST | `/api/v1/members/join` | - | 가입 → `201 {"id":..}` |
-| POST | `/api/v1/members/login` | - | 로그인 → `{"accessToken":..,"tokenType":"Bearer","expiresIn":3600}` |
+| POST | `/api/v1/members/join` | - | 가입 `{"email"}` → `201 {"id":..}` |
 | GET | `/api/v1/members/me` | 필요 | 내 정보 |
-| GET | `/api/v1/members/{memberId}` | 필요 | 회원 조회 |
-| GET | `/api/v1/admin/members?page=0&size=20` | ADMIN | 회원 목록 (`size` 최대 100) |
-| POST | `/api/v1/orders` | 필요 | 주문 생성 (요청자 = 구매자) → `201 {"orderNo","totalAmount","amount","fee"}` |
-| POST | `/api/v1/orders/{orderNo}/status` | 필요 | 상태 변경 `{"status","reason"}` (구매자/판매자 권한 구분) |
+| GET | `/api/v1/members/{memberId}` | - | 회원 조회 |
+| GET | `/api/v1/admin/members?page=0&size=20` | - | 회원 목록 (`size` 최대 100) |
+| POST | `/api/v1/orders` | 구매자 | 주문 생성 → `201 {"orderNo","totalAmount","amount","fee"}` |
+| POST | `/api/v1/orders/{orderNo}/status` | 구매자 또는 판매자 | 상태 변경 `{"status","reason"}` (구매자/판매자 규칙 구분) |
 | GET | `/api/v1/orders?as=BUYER\|SELLER` | 필요 | 내 주문 목록 |
-| GET | `/api/v1/orders/{orderNo}` | 필요 | 주문 조회 (주문 당사자만) |
-| GET | `/api/v1/orders/{orderNo}/histories` | 필요 | 주문 변경 이력 (주문 당사자만) |
-| GET | `/api/v1/admin/orders?status=PAID` | ADMIN | 주문 목록 |
+| GET | `/api/v1/orders/{orderNo}` | 주문 당사자 | 주문 조회 |
+| GET | `/api/v1/orders/{orderNo}/histories` | 주문 당사자 | 주문 변경 이력 |
+| GET | `/api/v1/admin/orders?status=PAID` | - | 주문 목록 |
+| GET | `/api/v1/admin/orders/histories` | - | 전체 주문 변경 이력 (최신순) |
+
+`X-Member-Id` 가 필요한 API 에 헤더가 없으면 `400` 입니다.
 
 ```bash
 # 가입
 curl -s -X POST localhost:8080/api/v1/members/join \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"user@example.com","password":"password123"}'
-
-# 로그인
-TOKEN=$(curl -s -X POST localhost:8080/api/v1/members/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"user@example.com","password":"password123"}' | jq -r .accessToken)
+  -H 'Content-Type: application/json' -d '{"email":"user@example.com"}'
+# → {"id":1}
 
 # 내 정보
-curl -s localhost:8080/api/v1/members/me -H "Authorization: Bearer $TOKEN"
+curl -s localhost:8080/api/v1/members/me -H 'X-Member-Id: 1'
 
-# 관리자 (dev 기본 계정 admin@example.com / admin1234)
-ADMIN=$(curl -s -X POST localhost:8080/api/v1/members/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"admin@example.com","password":"admin1234"}' | jq -r .accessToken)
-curl -s 'localhost:8080/api/v1/admin/members?page=0&size=20' -H "Authorization: Bearer $ADMIN"
+# 회원 목록
+curl -s 'localhost:8080/api/v1/admin/members?page=0&size=20'
 ```
 
 ### 주문
@@ -116,29 +125,27 @@ curl -s 'localhost:8080/api/v1/admin/members?page=0&size=20' -H "Authorization: 
 - 주문 생성 시 판매자를 member-api 에서 확인합니다(Feign, 최대 3회 시도, 서킷브레이커). member-api 장애면 생성만 `503` 이고 조회·상태 변경은 계속 동작합니다.
 
 ```bash
-# $TOKEN(구매자) 으로 판매자 SELLER_ID 에게 10,000원 주문
-curl -s -X POST localhost:8080/api/v1/orders -H "Authorization: Bearer $TOKEN" \
+# 회원 1(구매자)이 판매자 SELLER_ID 에게 10,000원 주문
+curl -s -X POST localhost:8080/api/v1/orders -H 'X-Member-Id: 1' \
   -H 'Content-Type: application/json' \
   -d '{"sellerId":<SELLER_ID>,"payMethod":"CARD","totalAmount":10000}'
 # → {"orderNo":1,"totalAmount":10000,"amount":9000,"fee":1000}
 
 # 결제 (구매자)
-curl -s -X POST localhost:8080/api/v1/orders/1/status -H "Authorization: Bearer $TOKEN" \
+curl -s -X POST localhost:8080/api/v1/orders/1/status -H 'X-Member-Id: 1' \
   -H 'Content-Type: application/json' -d '{"status":"PAID"}'
 
 # 이력
-curl -s localhost:8080/api/v1/orders/1/histories -H "Authorization: Bearer $TOKEN"
+curl -s localhost:8080/api/v1/orders/1/histories -H 'X-Member-Id: 1'
 ```
 
 에러 응답 형식: `{"status":409,"error":"Conflict","message":"이미 가입된 이메일입니다.","path":"/api/v1/members/join"}`
-(gateway 에서 막힌 401/403 은 `message` 없이 `{"status":401,"error":"Unauthorized","path":"..."}`)
 
 ## 설정
 
 - 각 서비스의 `application.yml` 에는 이름과 Config Server 주소만 있고, 나머지는 모두 [`config-repo/`](config-repo) 에 있습니다.
 - 로컬은 config-service 가 `native` 프로파일로 `./config-repo` 를 읽습니다(읽기 전용 마운트).
-- `jwt.secret` 은 member-api 와 gateway 가 같아야 하므로 공통 `application.yml` 에만 둡니다. dev 는 `application-dev.yml` 의 기본값을 씁니다.
-- Bus 로 재시작 없이 바뀌는 것: `jwt.*`, gateway `security.*`·라우트, `logging.level.*`, 샘플링 비율. 바뀌지 않는 것: DataSource, `server.port`, OTLP·Kafka·Consul 접속 정보, order-api 의 Feign 타임아웃·재시도(`member-client.*`)·서킷브레이커(`resilience4j.*`) 설정.
+- Bus 로 재시작 없이 바뀌는 것: gateway 라우트, `logging.level.*`, 샘플링 비율. 바뀌지 않는 것: DataSource, `server.port`, OTLP·Kafka·Consul 접속 정보, order-api 의 Feign 타임아웃·재시도(`member-client.*`)·서킷브레이커(`resilience4j.*`) 설정.
 
 ## 관측성 (`make up-obs`)
 
@@ -146,7 +153,7 @@ curl -s localhost:8080/api/v1/orders/1/histories -H "Authorization: Bearer $TOKE
 - Explore → Tempo: gateway-service → member-service → SQL span 이 하나의 트레이스로 이어짐. 주문 생성은 gateway-service → order-service → member-service. Service Graph 도 제공
 - Explore → Loki: `{service_name="member-service"}`. 로그의 `trace_id` 로 Tempo 트레이스 이동
 - Prometheus `http://localhost:9090/targets`: `spring` job (Consul SD)
-- 커스텀 메트릭: `member_joined_total`, `member_login_total{result="success|failure"}`, `order_created_total{pay_method}`, `order_status_changed_total{to}`, `order_fee_won_sum`, `member_client_retry_total`, `resilience4j_circuitbreaker_*{name="member-service"}`
+- 커스텀 메트릭: `member_joined_total`, `order_created_total{pay_method}`, `order_status_changed_total{to}`, `order_fee_won_sum`, `member_client_retry_total`, `resilience4j_circuitbreaker_*{name="member-service"}`
 
 ## 운영 전환 (git + webhook)
 
@@ -154,8 +161,8 @@ curl -s localhost:8080/api/v1/orders/1/histories -H "Authorization: Bearer $TOKE
 
 1. `config-repo/` 내용을 별도 Git 저장소 루트에 push (예: `kotlin-msa-config`), `main` 브랜치 보호
 2. config-service: `SPRING_PROFILES_ACTIVE=git`, `CONFIG_GIT_URI`, `CONFIG_GIT_BRANCH`, `CONFIG_GIT_USERNAME`, `CONFIG_GIT_TOKEN`, `KAFKA_BROKERS`, `CONSUL_HOST`, `OTLP_ENDPOINT`
-3. member-api, order-api, gateway: `SPRING_PROFILES_ACTIVE=prod`, member-api·gateway 는 같은 `JWT_SECRET`(32바이트 이상). member-api, order-api 는 각자의 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` 추가
+3. member-api, order-api, gateway: `SPRING_PROFILES_ACTIVE=prod`. member-api, order-api 는 각자의 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` 추가
 4. GitHub webhook: `https://<config-service>/monitor`, `application/json`, push 이벤트만
 5. push → `/monitor` → 바뀐 파일명으로 대상 판단(`member-service*.yml` → member-service, `order-service*.yml` → order-service, `application*.yml` → 전체) → Bus 로 갱신
 
-보안 규칙: 외부 노출은 gateway 와 `/monitor`(GitHub webhook IP 대역만)뿐입니다. `/actuator/*` 와 member-api·order-api 포트는 내부망 전용이며, 비밀값은 Git 에 넣지 않습니다.
+보안 규칙: 인증이 없으므로 gateway 도 신뢰할 수 있는 망에서만 여세요. 외부 노출은 gateway 와 `/monitor`(GitHub webhook IP 대역만)뿐입니다. `/actuator/*` 와 member-api·order-api 포트는 내부망 전용이며, 비밀값은 Git 에 넣지 않습니다.

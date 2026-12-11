@@ -21,6 +21,7 @@
     <resultMap id="orderHistoryView" type="com.example.order.query.dto.OrderHistoryView">
         <constructor>
             <idArg column="id" javaType="_long" name="id"/>
+            <arg column="order_no" javaType="_long" name="orderNo"/>
             <arg column="from_status" javaType="com.example.order.command.domain.OrderStatus" name="fromStatus"/>
             <arg column="to_status" javaType="com.example.order.command.domain.OrderStatus" name="toStatus"/>
             <arg column="changed_by" javaType="_long" name="changedBy"/>
@@ -81,9 +82,20 @@
     </select>
 
     <select id="findHistories" resultMap="orderHistoryView">
-        SELECT id, from_status, to_status, changed_by, reason, created_at
+        SELECT id, order_no, from_status, to_status, changed_by, reason, created_at
         FROM order_histories
         WHERE order_no = #{orderNo}
         ORDER BY id
+    </select>
+
+    <select id="findAllHistories" resultMap="orderHistoryView">
+        SELECT id, order_no, from_status, to_status, changed_by, reason, created_at
+        FROM order_histories
+        ORDER BY id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countHistories" resultType="long">
+        SELECT count(*) FROM order_histories
     </select>
 </mapper>

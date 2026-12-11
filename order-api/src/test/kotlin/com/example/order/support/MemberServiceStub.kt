@@ -36,7 +36,7 @@ class MemberServiceStub : AutoCloseable {
 
     /** 회원 [memberId] 가 있는 것으로 응답한다. */
     fun memberExists(memberId: Long) {
-        defaults[memberPath(memberId)] = json(200, """{"id":$memberId,"email":"m$memberId@example.com","roles":["USER"]}""")
+        defaults[memberPath(memberId)] = json(200, """{"id":$memberId,"email":"m$memberId@example.com"}""")
     }
 
     /** [memberId] 조회의 기본 응답을 정한다. */

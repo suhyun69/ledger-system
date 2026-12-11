@@ -26,7 +26,7 @@ class OrderCommandController(
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     fun create(
-        @Parameter(hidden = true) @RequestHeader(MEMBER_ID_HEADER) memberId: Long,
+        @Parameter(description = "요청한 회원 id (인증 없음: 호출자가 직접 보낸다)") @RequestHeader(MEMBER_ID_HEADER) memberId: Long,
         @Valid @RequestBody request: CreateOrderRequest,
     ): CreateOrderResponse = orderCommandService.create(
         buyerId = memberId,
@@ -38,7 +38,7 @@ class OrderCommandController(
     @Operation(summary = "주문 상태 변경", description = "결제·취소·구매확정·반품요청은 구매자, 상품준비·배송·배송완료·반품완료는 판매자")
     @PostMapping("/{orderNo}/status")
     fun changeStatus(
-        @Parameter(hidden = true) @RequestHeader(MEMBER_ID_HEADER) memberId: Long,
+        @Parameter(description = "요청한 회원 id (인증 없음: 호출자가 직접 보낸다)") @RequestHeader(MEMBER_ID_HEADER) memberId: Long,
         @PathVariable orderNo: Long,
         @Valid @RequestBody request: ChangeStatusRequest,
     ): OrderStatusResponse = orderCommandService.changeStatus(orderNo, memberId, request.status!!, request.reason)
