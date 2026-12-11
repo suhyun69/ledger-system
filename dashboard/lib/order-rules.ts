@@ -35,7 +35,6 @@ export const PAY_METHOD_LABEL: Record<PayMethod, string> = {
   CARD: "카드",
   BANK_TRANSFER: "계좌이체",
   MOBILE: "휴대폰",
-  POINT: "포인트",
 };
 
 /** 수수료 = 결제 총액의 10%, 원 미만 버림 (order-api FeePolicy 와 같음). 미리보기용. */

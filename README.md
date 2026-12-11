@@ -99,7 +99,7 @@ make up
 | GET | `/api/v1/members/me` | 필요 | 내 정보 |
 | GET | `/api/v1/members/{memberId}` | - | 회원 조회 |
 | GET | `/api/v1/admin/members?page=0&size=20` | - | 회원 목록 (`size` 최대 100) |
-| POST | `/api/v1/orders` | 구매자 | 주문 생성 `{"sellerId","payMethod","totalAmount"(결제 총액),"depositAmount"?}` → `201 {"orderNo","totalAmount"(저장 금액),"amount","fee","depositAmount","paymentAmount"}`. 저장 금액 = 예치금 + 결제 총액, 수수료 = 저장 금액의 10% |
+| POST | `/api/v1/orders` | 구매자 | 주문 생성 `{"sellerId","payMethod","totalAmount"(결제 금액),"depositAmount"?}` → `201 {"orderNo","totalAmount"(저장 금액),"amount","fee","depositAmount","paymentAmount"}`. 저장 금액 = 예치금 + 결제 금액, 수수료 = 저장 금액의 10%. 예치금을 쓰면 생성 때 원장에 예약하고, 잔액이 모자라면 `409`, 원장 장애면 `503` |
 | POST | `/api/v1/orders/{orderNo}/status` | 구매자 또는 판매자 | 상태 변경 `{"status","reason"}` (구매자/판매자 규칙 구분) |
 | GET | `/api/v1/orders?as=BUYER\|SELLER` | 필요 | 내 주문 목록 |
 | GET | `/api/v1/orders/{orderNo}` | 주문 당사자 | 주문 조회 |
@@ -142,14 +142,19 @@ curl -s 'localhost:8080/api/v1/admin/members?page=0&size=20'
 
 - 카드·계좌이체·휴대폰 주문이 결제완료(`PAID`)되면, 이력 커밋 뒤 order-api 가 ledger-api 에 원장 기록을 요청합니다.
   - `event_type` 은 결제수단별로 `CREDIT_CARD_PAYMENT_COMPLETED`(카드), `BANK_TRANSFER_PAYMENT_COMPLETED`(계좌이체), `MOBILE_PAYMENT_COMPLETED`(휴대폰)
-  - `event_id=order_history:{이력 id}`, `reference_id=order:{주문 번호}`, `effective_at`=결제완료 이력 시각, `amount`=결제 총액(`totalAmount`)
+  - `event_id=order_history:{이력 id}`, `reference_id=order:{주문 번호}`, `effective_at`=결제완료 이력 시각, `amount`=결제수단으로 낸 결제 금액(`paymentAmount`, 0원이면 보내지 않음)
   - 분개: 결제수단별 미수금 차변 / `2100 주문결제보관금` 대변, 같은 금액. 거래 1건과 분개 2건은 하나의 트랜잭션입니다.
     차변 계정은 카드 `1111 카드 매출채권`, 계좌이체 `1120 계좌이체 미수금`, 휴대폰 `1130 휴대폰 결제 미수금` 입니다.
   - 계정 `1140 선불충전금 관리 자산` 도 있지만 아직 쓰는 이벤트는 없습니다.
 - 위 결제수단의 주문이 구매확정(`CONFIRMED`)되면 `PURCHASE_CONFIRMED` 를 기록합니다 (`event_id=order_history:{구매확정 이력 id}`).
-  - 분개: `2100 주문결제보관금` 차변 결제 총액 / 판매자의 `회원 예치금` 대변 총액 - 수수료 / `4100 판매수수료 수익` 대변 수수료
-  - 포인트 주문은 결제완료 분개가 없으므로 구매확정 분개도 남기지 않습니다.
-- 위 결제수단의 주문을 결제 후 취소(`PAID`·`PREPARING` → `CANCELLED`)하면 결제수단별 취소 이벤트를 기록합니다. 결제 전(`CREATED`) 취소는 기록하지 않습니다.
+  - 분개: `2100 주문결제보관금` 차변 저장 금액(예치금 + 결제 금액) / 판매자의 `회원 예치금` 대변 저장 금액 - 수수료 / `4100 판매수수료 수익` 대변 수수료
+- 예치금을 쓴 주문(`depositAmount > 0`)은 예치금을 `2110 예치금 결제 예약금` 을 거쳐 주문결제보관금으로 옮깁니다 (포인트 결제는 없고 예치금이 그 역할).
+  - 주문 생성: `DEPOSIT_RESERVED` 구매자 `회원 예치금` 차변 / `2110` 대변. 주문 저장 트랜잭션 안에서 동기로 부르고(`event_id=order:{주문 번호}`), 실패하면 주문도 남지 않습니다.
+    예치금 잔액이 모자라면 ledger-api 가 `409` 로 기록하지 않고(잔액 갱신 쿼리가 회원 예치금이 음수가 되지 않을 때만 바꿈), order-api 도 `409` 로 응답합니다.
+  - 결제완료: 결제수단별 결제완료(결제 금액) + `DEPOSIT_PAYMENT_COMPLETED` `2110` 차변 / `2100` 대변 (예치금)
+  - 결제 전 취소: `DEPOSIT_RESERVATION_RELEASED` `2110` 차변 / 구매자 `회원 예치금` 대변
+  - 결제 후 취소: 결제수단별 취소(결제 금액) + `DEPOSIT_PAYMENT_CANCELLED` `2100` 차변 / 구매자 `회원 예치금` 대변
+- 위 결제수단의 주문을 결제 후 취소(`PAID`·`PREPARING` → `CANCELLED`)하면 결제수단별 취소 이벤트를 기록합니다. 결제 전(`CREATED`) 취소는 예치금 예약 해제만 기록합니다.
   - 카드 `CREDIT_CARD_PAYMENT_CANCELLED`, 휴대폰 `MOBILE_PAYMENT_CANCELLED`: 결제완료의 역분개 (`2100` 차변 / `1111`·`1130` 대변)
   - 계좌이체 `BANK_TRANSFER_PAYMENT_CANCELLED`: `2100` 차변 / 구매자의 `회원 예치금` 대변. 요청에 `buyerId` 가 필요합니다.
     환불금은 송금하지 않고 회원 예치금으로 남습니다. 예치금은 회원이 그대로 가지며, 결제 사용·출금 요청은 아직 없습니다.

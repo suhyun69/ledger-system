@@ -33,14 +33,17 @@ class OrderCommandService(
     private val transactionTemplate: TransactionTemplate,
     private val orderMetrics: OrderMetrics,
     private val eventPublisher: ApplicationEventPublisher,
+    private val depositReservation: DepositReservation,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
     /**
+     * [paymentAmount] 결제 금액(결제수단) + [depositAmount] 예치금 = 저장 금액. 수수료는 저장 금액의 10%.
+     *
      * 판매자 확인(Feign)은 트랜잭션 밖에서 먼저 한다. 원격 호출을 기다리는 동안 DB 커넥션을 잡지 않기 위해서다.
+     * 예치금을 쓰면 주문 번호가 필요한 예치금 예약(ledger)은 트랜잭션 안에서 부른다: 실패하면 주문도 남지 않는다.
      * 같은 클래스 안의 @Transactional 호출은 프록시를 거치지 않으므로 TransactionTemplate 을 쓴다.
      */
-    /** [paymentAmount] 결제 총액(결제수단) + [depositAmount] 예치금 = 저장 금액. 수수료는 저장 금액의 10% */
     fun create(buyerId: Long, sellerId: Long, payMethod: PayMethod, paymentAmount: Long, depositAmount: Long = 0): CreateOrderResponse {
         if (buyerId == sellerId) throw SelfOrderNotAllowedException()
         Order.validateAmounts(paymentAmount, depositAmount)
@@ -51,6 +54,7 @@ class OrderCommandService(
             orderHistoryRepository.save(
                 OrderHistory(orderNo = order.no!!, fromStatus = null, toStatus = order.status, changedBy = buyerId),
             )
+            if (order.depositAmount > 0) depositReservation.reserve(order)
             afterCommit { orderMetrics.created(order.payMethod, order.fee) }
             order
         }!!
@@ -80,17 +84,20 @@ class OrderCommandService(
         val history = orderHistoryRepository.save(
             OrderHistory(orderNo = orderNo, fromStatus = from, toStatus = to, changedBy = memberId, reason = reason),
         )
-        if (OrderLedgerEvent.isLedgerTransition(from, to)) {
-            // 커밋 뒤 LedgerPostingListener 가 받는다 (원장 대상 결제수단이면 기록)
+        if (OrderLedgerEvent.isLedgerTransition(from, to, order.depositAmount)) {
+            // 커밋 뒤 LedgerPostingListener 가 받는다
             eventPublisher.publishEvent(
                 OrderLedgerEvent(
                     orderNo = orderNo,
                     historyId = history.id!!,
+                    from = from,
                     status = to,
                     payMethod = order.payMethod,
                     sellerId = order.sellerId,
                     buyerId = order.buyerId,
                     totalAmount = order.totalAmount,
+                    paymentAmount = order.paymentAmount,
+                    depositAmount = order.depositAmount,
                     fee = order.fee,
                     occurredAt = history.createdAt!!,
                 ),

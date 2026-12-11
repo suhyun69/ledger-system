@@ -9,6 +9,10 @@ export const EVENT_TYPE_LABEL: Record<string, string> = {
   MOBILE_PAYMENT_CANCELLED: "휴대폰 결제취소",
   PURCHASE_CONFIRMED: "구매확정",
   DEPOSIT_CHARGED: "예치금 충전",
+  DEPOSIT_RESERVED: "예치금 예약",
+  DEPOSIT_PAYMENT_COMPLETED: "예치금 결제",
+  DEPOSIT_RESERVATION_RELEASED: "예치금 예약 해제",
+  DEPOSIT_PAYMENT_CANCELLED: "예치금 환불",
 };
 
 export const ACCOUNT_TYPE_LABEL: Record<string, string> = {

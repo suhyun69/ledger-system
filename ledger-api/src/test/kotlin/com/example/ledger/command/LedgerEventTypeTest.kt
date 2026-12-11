@@ -62,6 +62,29 @@ class LedgerEventTypeTest : FunSpec({
         type.validate(PostingInput(20_000, memberId = 5)).shouldBeNull()
     }
 
+    test("예치금 사용 주문: 예약·결제완료·예약 해제·결제 취소 분개, 구매자 필요한 이벤트 검사") {
+        val input = PostingInput(4_000, buyerId = 5)
+        LedgerEventType.DEPOSIT_RESERVED.postings(input) shouldBe listOf(
+            Posting(AccountRef.Member(5), Direction.DEBIT, 4_000),
+            Posting(AccountRef.System("2110"), Direction.CREDIT, 4_000),
+        )
+        LedgerEventType.DEPOSIT_PAYMENT_COMPLETED.postings(PostingInput(4_000)) shouldBe listOf(
+            Posting(AccountRef.System("2110"), Direction.DEBIT, 4_000),
+            Posting(AccountRef.System("2100"), Direction.CREDIT, 4_000),
+        )
+        LedgerEventType.DEPOSIT_RESERVATION_RELEASED.postings(input) shouldBe listOf(
+            Posting(AccountRef.System("2110"), Direction.DEBIT, 4_000),
+            Posting(AccountRef.Member(5), Direction.CREDIT, 4_000),
+        )
+        LedgerEventType.DEPOSIT_PAYMENT_CANCELLED.postings(input) shouldBe listOf(
+            Posting(AccountRef.System("2100"), Direction.DEBIT, 4_000),
+            Posting(AccountRef.Member(5), Direction.CREDIT, 4_000),
+        )
+        listOf(LedgerEventType.DEPOSIT_RESERVED, LedgerEventType.DEPOSIT_RESERVATION_RELEASED, LedgerEventType.DEPOSIT_PAYMENT_CANCELLED)
+            .forEach { it.validate(PostingInput(4_000)).shouldNotBeNull() }
+        LedgerEventType.DEPOSIT_PAYMENT_COMPLETED.validate(PostingInput(4_000)).shouldBeNull()
+    }
+
     test("구매확정: 2100 차변 총액 / 회원 예치금 대변 총액-수수료, 4100 대변 수수료") {
         LedgerEventType.PURCHASE_CONFIRMED.postings(PostingInput(10_000, fee = 1_000, sellerId = 3)) shouldBe listOf(
             Posting(AccountRef.System("2100"), Direction.DEBIT, 10_000),

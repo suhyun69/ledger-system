@@ -4,5 +4,4 @@ enum class PayMethod {
     CARD,
     BANK_TRANSFER,
     MOBILE,
-    POINT,
 }

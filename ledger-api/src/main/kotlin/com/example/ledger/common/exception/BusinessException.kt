@@ -27,5 +27,9 @@ class AccountIdNotFoundException(accountId: Long) :
 class BalanceNotFoundException(accountId: Long) :
     BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "계정 잔액을 찾을 수 없습니다. (account_id=$accountId)")
 
+/** 회원 예치금보다 많이 쓰려 했다. 거래·분개는 기록되지 않는다. */
+class InsufficientDepositException(accountId: Long, balance: Long, required: Long) :
+    BusinessException(HttpStatus.CONFLICT, "예치금 잔액이 부족합니다. (잔액 ${balance}원, 사용 ${required}원, account_id=$accountId)")
+
 class AccountNotFoundException(accountCode: String) :
     BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "계정을 찾을 수 없습니다. (account_code=$accountCode)")

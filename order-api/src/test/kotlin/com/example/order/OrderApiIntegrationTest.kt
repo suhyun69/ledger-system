@@ -87,7 +87,7 @@ class OrderApiIntegrationTest(
         }
     }
 
-    context("예치금 사용 금액 (저장만)") {
+    context("예치금 사용 금액") {
         fun createWith(totalAmount: Long, depositAmount: String) = mockMvc.post("/api/v1/orders") {
             header(MEMBER_ID_HEADER, buyer)
             contentType = MediaType.APPLICATION_JSON
@@ -228,6 +228,11 @@ class OrderApiIntegrationTest(
             header(MEMBER_ID_HEADER, buyer)
             contentType = MediaType.APPLICATION_JSON
             content = """{"sellerId":$seller,"payMethod":"VIRTUAL_ACCOUNT","totalAmount":1000}""" // 삭제된 결제수단
+        }.andExpect { status { isBadRequest() } }
+        mockMvc.post("/api/v1/orders") {
+            header(MEMBER_ID_HEADER, buyer)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"sellerId":$seller,"payMethod":"POINT","totalAmount":1000}""" // 삭제된 결제수단 (포인트 = 예치금)
         }.andExpect { status { isBadRequest() } }
         mockMvc.post("/api/v1/orders") {
             contentType = MediaType.APPLICATION_JSON
@@ -371,15 +376,6 @@ class OrderApiIntegrationTest(
             cancelled[2]["buyerId"].asLong() shouldBe buyer
         }
 
-        test("원장 대상이 아닌 결제수단(포인트), PAID 가 아닌 상태 변경은 요청하지 않는다") {
-            change(orderPaidWith("POINT"), buyer, "PAID").andExpect { status { isOk() } }
-
-            val cardOrder = createdOrderNo()
-            change(cardOrder, buyer, "CANCELLED").andExpect { status { isOk() } }
-
-            stub.ledgerRequests().size shouldBe 0
-        }
-
         test("ledger-api 가 503 이면 재시도하고, 그래도 실패해도 상태 변경은 200 으로 커밋된다") {
             stub.respondLedger(json(503, "{}"))
             val orderNo = createdOrderNo()
@@ -394,10 +390,120 @@ class OrderApiIntegrationTest(
             countRows("order_histories", "order_no", orderNo) shouldBe 2
         }
 
+        test("예치금 없는 카드 주문: 결제 전 취소는 원장에 아무것도 보내지 않는다") {
+            change(createdOrderNo(), buyer, "CANCELLED").andExpect { status { isOk() } }
+            stub.ledgerRequests().size shouldBe 0
+        }
+
         test("ledger-api 가 400 이면 재시도하지 않는다") {
             stub.respondLedger(json(400, "{}"))
             change(createdOrderNo(), buyer, "PAID").andExpect { status { isOk() } }
             stub.ledgerRequests().size shouldBe 1
+        }
+    }
+
+    context("예치금 사용 주문 → ledger-api (예약·결제완료·취소)") {
+        fun createWithDeposit(payment: Long = 6_000, deposit: Long = 4_000, payMethod: String = "CARD") = mockMvc.post("/api/v1/orders") {
+            header(MEMBER_ID_HEADER, buyer)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"sellerId":$seller,"payMethod":"$payMethod","totalAmount":$payment,"depositAmount":$deposit}"""
+        }
+        fun orderNoOf(payment: Long = 6_000, deposit: Long = 4_000, payMethod: String = "CARD"): Long =
+            jsonMapper.readTree(createWithDeposit(payment, deposit, payMethod).andReturn().response.contentAsString)["orderNo"].asLong()
+        fun sent() = stub.ledgerRequests().map { jsonMapper.readTree(it) }
+        fun historyId(orderNo: Long, status: String) = jdbcTemplate.queryForObject(
+            "SELECT id FROM order_histories WHERE order_no = ? AND to_status = ?", Long::class.java, orderNo, status,
+        )
+        fun resetStub() { // 받은 요청을 비우되 회원 응답은 유지한다
+            stub.reset()
+            stub.memberExists(seller)
+            stub.memberExists(buyer)
+        }
+        fun orderCount() = jdbcTemplate.queryForObject("SELECT count(*) FROM orders", Long::class.java)
+
+        test("생성 때 DEPOSIT_RESERVED 를 주문 번호·예치금·구매자로 한 번 요청한다. 예치금 0원이면 요청하지 않는다") {
+            val orderNo = orderNoOf()
+            sent().size shouldBe 1
+            sent()[0]["eventType"].asString() shouldBe "DEPOSIT_RESERVED"
+            sent()[0]["eventId"].asString() shouldBe "order:$orderNo"
+            sent()[0]["referenceId"].asString() shouldBe "order:$orderNo"
+            sent()[0]["amount"].asLong() shouldBe 4_000
+            sent()[0]["buyerId"].asLong() shouldBe buyer
+
+            createWithDeposit(10_000, 0).andExpect { status { isCreated() } }
+            sent().size shouldBe 1
+        }
+
+        test("예치금이 모자라면(ledger 409) 409 와 ledger 메시지, 주문·이력은 남지 않고 재시도하지 않는다") {
+            stub.respondLedger(json(409, """{"status":409,"message":"예치금 잔액이 부족합니다. (잔액 3000원, 사용 4000원, account_id=1)"}"""))
+            val before = orderCount()
+            createWithDeposit().andExpect {
+                status { isConflict() }
+                jsonPath("$.message") { value("예치금 잔액이 부족합니다. (잔액 3000원, 사용 4000원, account_id=1)") }
+            }
+            orderCount() shouldBe before
+            stub.ledgerRequests().size shouldBe 1
+        }
+
+        test("ledger 장애(503)면 재시도 후 503, 주문은 남지 않는다") {
+            stub.respondLedger(json(503, "{}"))
+            val before = orderCount()
+            createWithDeposit().andExpect { status { isServiceUnavailable() } }
+            orderCount() shouldBe before
+            stub.ledgerRequests().size shouldBe 3 // max-attempts
+        }
+
+        test("결제완료: 카드 결제 금액 + 예치금 결제완료. 전액 예치금이면 예치금 결제완료만") {
+            val orderNo = orderNoOf()
+            change(orderNo, buyer, "PAID").andExpect { status { isOk() } }
+            val paid = sent().drop(1)
+            paid.map { it["eventType"].asString() to it["amount"].asLong() } shouldBe listOf(
+                "CREDIT_CARD_PAYMENT_COMPLETED" to 6_000L,
+                "DEPOSIT_PAYMENT_COMPLETED" to 4_000L,
+            )
+            paid.map { it["eventId"].asString() }.toSet() shouldBe setOf("order_history:${historyId(orderNo, "PAID")}")
+
+            resetStub()
+            val full = orderNoOf(payment = 0, deposit = 5_000)
+            change(full, buyer, "PAID").andExpect { status { isOk() } }
+            sent().map { it["eventType"].asString() to it["amount"].asLong() } shouldBe listOf(
+                "DEPOSIT_RESERVED" to 5_000L,
+                "DEPOSIT_PAYMENT_COMPLETED" to 5_000L,
+            )
+        }
+
+        test("결제 전 취소는 예약 해제, 결제 후 취소는 결제수단 취소(결제 금액) + 예치금 결제 취소") {
+            val before = orderNoOf()
+            change(before, buyer, "CANCELLED").andExpect { status { isOk() } }
+            sent().last().let {
+                it["eventType"].asString() shouldBe "DEPOSIT_RESERVATION_RELEASED"
+                it["amount"].asLong() shouldBe 4_000
+                it["buyerId"].asLong() shouldBe buyer
+            }
+
+            resetStub()
+            val after = orderNoOf(payMethod = "BANK_TRANSFER")
+            change(after, buyer, "PAID").andExpect { status { isOk() } }
+            change(after, seller, "PREPARING").andExpect { status { isOk() } }
+            change(after, buyer, "CANCELLED").andExpect { status { isOk() } }
+            sent().takeLast(2).map { Triple(it["eventType"].asString(), it["amount"].asLong(), it["buyerId"].asLong()) } shouldBe listOf(
+                Triple("BANK_TRANSFER_PAYMENT_CANCELLED", 6_000L, buyer),
+                Triple("DEPOSIT_PAYMENT_CANCELLED", 4_000L, buyer),
+            )
+        }
+
+        test("구매확정은 저장 금액(예치금 + 결제 금액)과 수수료로 요청한다") {
+            val orderNo = orderNoOf()
+            change(orderNo, buyer, "PAID").andExpect { status { isOk() } }
+            change(orderNo, seller, "PREPARING").andExpect { status { isOk() } }
+            change(orderNo, seller, "SHIPPING").andExpect { status { isOk() } }
+            change(orderNo, seller, "DELIVERED").andExpect { status { isOk() } }
+            change(orderNo, buyer, "CONFIRMED").andExpect { status { isOk() } }
+            sent().last().let {
+                it["eventType"].asString() shouldBe "PURCHASE_CONFIRMED"
+                it["amount"].asLong() shouldBe 10_000
+                it["fee"].asLong() shouldBe 1_000
+            }
         }
     }
 })

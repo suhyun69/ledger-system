@@ -29,6 +29,8 @@ interface LedgerBalanceRepository : JpaRepository<LedgerBalance, Long> {
     /**
      * 전기: 원자적 UPDATE 로 차변·대변 합과 잔액을 더한다. 행 잠금으로 동시 전기가 줄을 서므로 재시도가 필요 없다.
      * 잔액은 계정의 정상 잔액 방향 기준. 바뀐 행 수(1, 잔액 행이 없으면 0)를 돌려준다.
+     * 회원 계정(회원 예치금)은 잔액이 음수가 되면 바꾸지 않고 0 을 돌려준다 (예치금보다 많이 쓸 수 없다).
+     * 조건 검사와 갱신이 한 문장이라 행 잠금 안에서 판단되므로, 동시에 써도 잔액보다 많이 빠지지 않는다.
      */
     @Modifying
     @Query(
@@ -41,6 +43,7 @@ interface LedgerBalanceRepository : JpaRepository<LedgerBalance, Long> {
                 updated_at   = NOW()
             FROM ledger_accounts a
             WHERE a.account_id = b.account_id AND b.account_id = :accountId
+              AND (a.owner_type IS NULL OR b.balance + :credit - :debit >= 0)
         """,
         nativeQuery = true,
     )

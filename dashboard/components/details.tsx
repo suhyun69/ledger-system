@@ -265,7 +265,7 @@ export function OrderDetail({
         <Row label="예치금 사용" mono>
           {won(order.depositAmount)}
         </Row>
-        <Row label="결제 총액" mono>
+        <Row label="결제 금액" mono>
           {won(order.paymentAmount)}
         </Row>
         <Row label="저장 금액" mono>
@@ -274,7 +274,7 @@ export function OrderDetail({
         <Row label="fee (10%)" mono>
           {won(order.fee)}
         </Row>
-        <Row label="amount" mono>
+        <Row label="판매자 정산금" mono>
           {won(order.amount)}
         </Row>
         <Row label="created_at" mono>

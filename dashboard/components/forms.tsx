@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
-import { addHistory, addMember, addOrder, chargeMemberDeposit } from "@/app/actions";
+import { addHistory, addMember, addOrder, chargeMemberDeposit, loadMemberDeposit } from "@/app/actions";
 import { feeOf, nextStatuses, PAY_METHOD_LABEL, STATUS_LABEL } from "@/lib/order-rules";
 import type { ActionState, Member, Order, OrderStatus, PayMethod } from "@/lib/types";
 import { won } from "./format";
@@ -92,6 +92,29 @@ export function OrderForm({ members, onDone }: { members: Member[]; onDone: (mes
   const stored = depositNumber + totalNumber;
   const preview = valid && stored > 0 ? feeOf(stored) : null;
 
+  // 구매자의 예치금 잔액 (ledger_balances). 구매자를 바꾸면 다시 불러온다. 다른 구매자의 값이면 불러오는 중으로 본다
+  const [loaded, setLoaded] = useState<{ buyerId: number; balance: number | null } | null>(null);
+  useEffect(() => {
+    if (!buyerId) return;
+    let alive = true;
+    loadMemberDeposit(buyerId).then((r) => {
+      if (alive) setLoaded({ buyerId, balance: r.ok ? (r.account?.balance ?? 0) : null });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [buyerId]);
+  const balance = loaded?.buyerId === buyerId ? loaded.balance : undefined; // undefined: 불러오는 중, null: 실패
+  const overBalance = typeof balance === "number" && depositNumber > balance;
+  const depositHint =
+    balance === undefined
+      ? "예치금 잔액을 불러오는 중…"
+      : balance === null
+        ? "예치금 잔액을 불러오지 못했어요. 주문 생성 때 원장이 확인해요."
+        : overBalance
+          ? `예치금 잔액(${won(balance)})보다 많아요.`
+          : `사용 가능 ${won(balance)}. 주문을 만들 때 이 금액만큼 예치금이 예약돼요.`;
+
   if (members.length < 2) return <Empty>주문하려면 회원이 2명 이상 필요합니다. member 칸에서 먼저 추가하세요.</Empty>;
 
   return (
@@ -130,14 +153,16 @@ export function OrderForm({ members, onDone }: { members: Member[]; onDone: (mes
       <Field
         label="예치금 사용 (원)"
         htmlFor="o-deposit"
-        hint="회원 예치금으로 낼 금액. 지금은 주문에 저장만 해요 (잔액 확인·차감 없음)."
+        hint={<span className={overBalance ? "font-bold text-nb-ink underline decoration-nb-red decoration-[3px]" : undefined}>{depositHint}</span>}
       >
         <input
           id="o-deposit"
           name="depositAmount"
           type="number"
           min={0}
+          max={typeof balance === "number" ? balance : undefined}
           step={1}
+          aria-invalid={overBalance || undefined}
           value={deposit}
           onChange={(e) => setDeposit(e.target.value)}
           className="nb-field font-mono"

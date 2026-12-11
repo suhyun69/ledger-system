@@ -3,6 +3,7 @@ package com.example.order.command
 import com.example.order.client.member.MemberClient
 import com.example.order.client.member.MemberNotFoundException
 import com.example.order.client.member.MemberResponse
+import com.example.order.command.application.DepositReservation
 import com.example.order.command.application.OrderCommandService
 import com.example.order.command.application.OrderMetrics
 import com.example.order.command.application.OrderLedgerEvent
@@ -12,6 +13,7 @@ import com.example.order.command.domain.OrderHistoryRepository
 import com.example.order.command.domain.OrderRepository
 import com.example.order.command.domain.OrderStatus
 import com.example.order.command.domain.PayMethod
+import com.example.order.common.exception.InsufficientDepositException
 import com.example.order.common.exception.InvalidOrderStatusTransitionException
 import com.example.order.common.exception.MemberServiceUnavailableException
 import com.example.order.common.exception.OrderAccessDeniedException
@@ -40,6 +42,7 @@ class OrderCommandServiceTest : FunSpec({
     val memberClient = mockk<MemberClient>()
     val metrics = mockk<OrderMetrics>(relaxed = true)
     val eventPublisher = mockk<ApplicationEventPublisher>(relaxed = true)
+    val depositReservation = mockk<DepositReservation>(relaxed = true)
     val service = OrderCommandService(
         orderRepository = orderRepository,
         orderHistoryRepository = historyRepository,
@@ -47,10 +50,11 @@ class OrderCommandServiceTest : FunSpec({
         transactionTemplate = TransactionTemplate(mockk(relaxed = true)),
         orderMetrics = metrics,
         eventPublisher = eventPublisher,
+        depositReservation = depositReservation,
     )
 
-    fun order(no: Long = 10, buyerId: Long = 1, sellerId: Long = 2, status: OrderStatus = OrderStatus.CREATED): Order =
-        Order.create(buyerId, sellerId, PayMethod.CARD, 10_000).also {
+    fun order(no: Long = 10, buyerId: Long = 1, sellerId: Long = 2, status: OrderStatus = OrderStatus.CREATED, depositAmount: Long = 0): Order =
+        Order.create(buyerId, sellerId, PayMethod.CARD, 10_000 - depositAmount, depositAmount).also {
             ReflectionTestUtils.setField(it, "no", no)
             ReflectionTestUtils.setField(it, "status", status)
         }
@@ -58,6 +62,35 @@ class OrderCommandServiceTest : FunSpec({
     beforeTest { clearAllMocks() }
 
     context("주문 생성") {
+        test("예치금을 쓰면 저장한 주문으로 예치금 예약을 부르고, 예약이 실패하면 예외가 그대로 나간다 (주문 롤백)") {
+            every { memberClient.getMember(2) } returns MemberResponse(2)
+            every { orderRepository.saveAndFlush(any()) } answers {
+                firstArg<Order>().also { ReflectionTestUtils.setField(it, "no", 10L) }
+            }
+            every { historyRepository.save(any()) } answers { firstArg() }
+            val reserved = slot<Order>()
+            every { depositReservation.reserve(capture(reserved)) } returns Unit
+
+            service.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, paymentAmount = 6_000, depositAmount = 4_000)
+            reserved.captured.no shouldBe 10
+            reserved.captured.depositAmount shouldBe 4_000
+
+            every { depositReservation.reserve(any()) } throws InsufficientDepositException("예치금 잔액이 부족합니다.")
+            shouldThrow<InsufficientDepositException> {
+                service.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, paymentAmount = 6_000, depositAmount = 4_000)
+            }
+        }
+
+        test("예치금을 안 쓰면 예치금 예약을 부르지 않는다") {
+            every { memberClient.getMember(2) } returns MemberResponse(2)
+            every { orderRepository.saveAndFlush(any()) } answers {
+                firstArg<Order>().also { ReflectionTestUtils.setField(it, "no", 10L) }
+            }
+            every { historyRepository.save(any()) } answers { firstArg() }
+            service.create(buyerId = 1, sellerId = 2, payMethod = PayMethod.CARD, paymentAmount = 10_000)
+            verify(exactly = 0) { depositReservation.reserve(any()) }
+        }
+
         test("판매자 확인 후 주문과 생성 이력(null → CREATED)을 저장하고, 수수료를 뗀 금액을 돌려준다") {
             every { memberClient.getMember(2) } returns MemberResponse(2)
             val saved = slot<Order>()
@@ -127,11 +160,14 @@ class OrderCommandServiceTest : FunSpec({
                     OrderLedgerEvent(
                         orderNo = 10,
                         historyId = 55,
+                        from = OrderStatus.CREATED,
                         status = OrderStatus.PAID,
                         payMethod = PayMethod.CARD,
                         sellerId = 2,
                         buyerId = 1,
                         totalAmount = 10_000,
+                        paymentAmount = 10_000,
+                        depositAmount = 0,
                         fee = 1_000,
                         occurredAt = LocalDateTime.of(2026, 12, 11, 10, 0),
                     ),
@@ -150,7 +186,7 @@ class OrderCommandServiceTest : FunSpec({
             service.changeStatus(10, memberId = 1, to = OrderStatus.CONFIRMED, reason = null)
             verify(exactly = 1) {
                 eventPublisher.publishEvent(
-                    OrderLedgerEvent(10, 77, OrderStatus.CONFIRMED, PayMethod.CARD, 2, 1, 10_000, 1_000, LocalDateTime.of(2026, 12, 12, 9, 0)),
+                    OrderLedgerEvent(10, 77, OrderStatus.DELIVERED, OrderStatus.CONFIRMED, PayMethod.CARD, 2, 1, 10_000, 10_000, 0, 1_000, LocalDateTime.of(2026, 12, 12, 9, 0)),
                 )
             }
         }
@@ -166,13 +202,18 @@ class OrderCommandServiceTest : FunSpec({
             service.changeStatus(10, memberId = 1, to = OrderStatus.CANCELLED, reason = null)
             verify(exactly = 1) {
                 eventPublisher.publishEvent(
-                    OrderLedgerEvent(10, 88, OrderStatus.CANCELLED, PayMethod.CARD, 2, 1, 10_000, 1_000, LocalDateTime.of(2026, 12, 12, 9, 0)),
+                    OrderLedgerEvent(10, 88, OrderStatus.PREPARING, OrderStatus.CANCELLED, PayMethod.CARD, 2, 1, 10_000, 10_000, 0, 1_000, LocalDateTime.of(2026, 12, 12, 9, 0)),
                 )
             }
 
             every { orderRepository.findById(11) } returns Optional.of(order(no = 11, status = OrderStatus.CREATED))
             service.changeStatus(11, memberId = 1, to = OrderStatus.CANCELLED, reason = null)
             verify(exactly = 1) { eventPublisher.publishEvent(any<Any>()) }
+
+            // 예치금을 쓴 주문은 결제 전 취소도 발행한다 (예약 해제)
+            every { orderRepository.findById(12) } returns Optional.of(order(no = 12, status = OrderStatus.CREATED, depositAmount = 4_000))
+            service.changeStatus(12, memberId = 1, to = OrderStatus.CANCELLED, reason = null)
+            verify(exactly = 2) { eventPublisher.publishEvent(any<Any>()) }
         }
 
         test("결제완료·구매확정·결제 후 취소가 아닌 상태 변경은 원장 이벤트를 발행하지 않는다") {

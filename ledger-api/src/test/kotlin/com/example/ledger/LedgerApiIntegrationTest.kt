@@ -388,7 +388,89 @@ class LedgerApiIntegrationTest(
             .andExpect { status { isBadRequest() } }
     }
 
-    test("시스템 계정: 1100·1111·1120·1130·1140 자산, 2100 주문결제보관금, 4100 판매수수료 수익") {
+    context("예치금 사용 주문 (예약 → 결제완료 / 예약 해제 / 결제 취소)") {
+        fun ev(type: String, eventId: String, amount: Long, buyerId: Long, referenceId: String = "order:900") =
+            """{"eventType":"$type","eventId":"$eventId","referenceId":"$referenceId","effectiveAt":"2026-12-11T10:00:00+09:00","amount":$amount,"buyerId":$buyerId}"""
+        fun charge(memberId: Long, amount: Long) =
+            post("""{"eventType":"DEPOSIT_CHARGED","eventId":"deposit_charge:m$memberId","referenceId":"member:$memberId","effectiveAt":"2026-12-11T10:00:00+09:00","amount":$amount,"memberId":$memberId}""")
+                .andExpect { status { isCreated() } }
+        fun deposit(memberId: Long) = count(
+            "SELECT b.balance FROM ledger_balances b JOIN ledger_accounts a USING (account_id) WHERE a.owner_type = 'MEMBER' AND a.owner_id = ?",
+            memberId,
+        )
+        fun system(code: String) = count(
+            "SELECT b.balance FROM ledger_balances b JOIN ledger_accounts a USING (account_id) WHERE a.account_code = ?", code,
+        )
+
+        test("예약 → 결제완료 → 결제 취소: 예치금 → 2110 → 2100 → 예치금") {
+            val buyer = 80_001L
+            charge(buyer, 10_000)
+            val r2110 = system("2110")!!
+            val h2100 = system("2100")!!
+
+            post(ev("DEPOSIT_RESERVED", "order:901", 4_000, buyer, "order:901")).andExpect {
+                status { isCreated() }
+                jsonPath("$.entries[0].accountName") { value("회원 예치금 (회원 #$buyer)") }
+                jsonPath("$.entries[0].direction") { value("DEBIT") }
+                jsonPath("$.entries[1].accountCode") { value("2110") }
+            }
+            deposit(buyer) shouldBe 6_000
+            system("2110") shouldBe r2110 + 4_000
+
+            post(ev("DEPOSIT_PAYMENT_COMPLETED", "order_history:9011", 4_000, buyer, "order:901")).andExpect { status { isCreated() } }
+            system("2110") shouldBe r2110
+            system("2100") shouldBe h2100 + 4_000
+
+            post(ev("DEPOSIT_PAYMENT_CANCELLED", "order_history:9012", 4_000, buyer, "order:901")).andExpect { status { isCreated() } }
+            system("2100") shouldBe h2100
+            deposit(buyer) shouldBe 10_000
+        }
+
+        test("예약 해제 (결제 전 취소): 2110 → 예치금") {
+            val buyer = 80_002L
+            charge(buyer, 5_000)
+            post(ev("DEPOSIT_RESERVED", "order:902", 5_000, buyer, "order:902")).andExpect { status { isCreated() } }
+            deposit(buyer) shouldBe 0
+            post(ev("DEPOSIT_RESERVATION_RELEASED", "order_history:9021", 5_000, buyer, "order:902")).andExpect { status { isCreated() } }
+            deposit(buyer) shouldBe 5_000
+        }
+
+        test("예치금이 모자라면 409, 거래·분개·잔액 모두 그대로. 계정이 없던 회원도 409") {
+            val buyer = 80_003L
+            charge(buyer, 3_000)
+            val before = count("SELECT count(*) FROM ledger_transactions")
+            val r2110 = system("2110")
+            post(ev("DEPOSIT_RESERVED", "order:903", 3_001, buyer, "order:903")).andExpect {
+                status { isConflict() }
+                jsonPath("$.message") { value(org.hamcrest.Matchers.startsWith("예치금 잔액이 부족합니다. (잔액 3000원, 사용 3001원")) }
+            }
+            count("SELECT count(*) FROM ledger_transactions") shouldBe before
+            deposit(buyer) shouldBe 3_000
+            system("2110") shouldBe r2110
+
+            post(ev("DEPOSIT_RESERVED", "order:904", 1, 80_099L, "order:904")).andExpect { status { isConflict() } }
+            post(ev("DEPOSIT_RESERVED", "order:905", 1, 80_098L, "order:905").replace(",\"buyerId\":80098", ""))
+                .andExpect { status { isBadRequest() } }
+        }
+
+        test("같은 예치금으로 동시에 10건 예약해도 잔액만큼만 성공한다 (음수 없음)") {
+            val buyer = 80_004L
+            charge(buyer, 3_000)
+            val pool = Executors.newFixedThreadPool(10)
+            val statuses = try {
+                pool.invokeAll(
+                    (1..10).map { i -> Callable { post(ev("DEPOSIT_RESERVED", "order:94$i", 1_000, buyer, "order:94$i")).andReturn().response.status } },
+                ).map { it.get() }
+            } finally {
+                pool.shutdown()
+            }
+            statuses.count { it == 201 } shouldBe 3
+            statuses.count { it == 409 } shouldBe 7
+            deposit(buyer) shouldBe 0
+        }
+    }
+
+    test("시스템 계정: 1100·1111·1120·1130·1140 자산, 2100 주문결제보관금, 2110 예치금 결제 예약금, 4100 판매수수료 수익") {
         jdbcTemplate.queryForList("SELECT account_code, account_name, account_type FROM ledger_accounts WHERE owner_type IS NULL ORDER BY account_code")
             .map { "${it["account_code"]} ${it["account_name"]} ${it["account_type"]}" } shouldBe listOf(
             "1100 보통예금 ASSET",
@@ -397,6 +479,7 @@ class LedgerApiIntegrationTest(
             "1130 휴대폰 결제 미수금 ASSET",
             "1140 선불충전금 관리 자산 ASSET",
             "2100 주문결제보관금 LIABILITY",
+            "2110 예치금 결제 예약금 LIABILITY",
             "4100 판매수수료 수익 REVENUE",
         )
     }

@@ -286,7 +286,7 @@ CREATED ─→ PAID ─→ PREPARING ─→ SHIPPING ─→ DELIVERED ─→ CON
 - 요청한 회원이 주문의 `buyer_id`/`seller_id` 어느 쪽인지로 `OrderActor` 를 정합니다. 둘 다 아니면 403.
 - 표에 없는 전이는 `InvalidOrderStatusTransitionException` (409), 주체가 맞지 않으면 `OrderAccessDeniedException` (403).
 
-`PayMethod`: `CARD`, `BANK_TRANSFER`, `MOBILE`, `POINT`.
+`PayMethod`: `CARD`, `BANK_TRANSFER`, `MOBILE`. 포인트 결제는 없고, 회원 예치금 사용(`depositAmount`)이 그 역할을 한다.
 
 ### 4.6 도메인 (JPA)
 
@@ -350,8 +350,8 @@ class Order private constructor(
 
 - 예치금·결제 총액은 0 이상, 합(저장 금액)은 1원 이상이어야 합니다 (아니면 `400`). 전액 예치금(결제 총액 0)도 됩니다.
 - 요청의 `totalAmount` 는 결제 총액, 응답·조회의 `totalAmount` 는 저장 금액입니다. 예치금이 0 이면 둘이 같아 기존 호출과 호환됩니다.
-- **지금은 저장만 합니다.** 구매자의 예치금 잔액 확인, 원장 반영(회원 예치금 차감)은 아직 없습니다.
-  원장의 결제완료 분개는 여전히 저장 금액 전체를 결제수단 미수금으로 기록합니다.
+- 예치금을 쓰면 주문 생성 트랜잭션 안에서 ledger-api 에 예치금 예약(`DEPOSIT_RESERVED`)을 동기로 기록합니다 (`DepositReservation`).
+  예치금이 모자라면 `409`, 원장 장애면 `503` 이고 주문은 남지 않습니다. 결제완료·취소 때의 원장 기록은 `docs/ledger-msa-design.md` 1-4b.
 
 > 같은 클래스 안에서 `@Transactional` 메서드를 호출하면 프록시를 거치지 않아 트랜잭션이 적용되지 않습니다. 그래서 생성은 `TransactionTemplate` 을 씁니다.
 

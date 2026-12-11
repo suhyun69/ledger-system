@@ -14,6 +14,7 @@ import com.example.ledger.command.domain.Posting
 import com.example.ledger.command.domain.PostingInput
 import com.example.ledger.common.exception.AccountNotFoundException
 import com.example.ledger.common.exception.BalanceNotFoundException
+import com.example.ledger.common.exception.InsufficientDepositException
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
@@ -103,11 +104,15 @@ class LedgerCommandService(
         return transactionId
     }
 
-    /** 전기: 계정별로 합친 금액을 account_id 순서로 잔액에 더한다 (같은 순서로 잠가 교착 상태를 피한다). */
+    /**
+     * 전기: 계정별로 합친 금액을 account_id 순서로 잔액에 더한다 (같은 순서로 잠가 교착 상태를 피한다).
+     * 갱신이 안 되면 잔액 행이 없거나(500) 회원 예치금이 모자란 것(409)이다. 어느 쪽이든 거래·분개까지 롤백된다.
+     */
     private fun postToBalances(entries: List<Pair<Long, Posting>>) {
         BalanceDelta.of(entries).forEach { delta ->
             if (balanceRepository.post(delta.accountId, delta.debit, delta.credit) == 0) {
-                throw BalanceNotFoundException(delta.accountId)
+                val balance = balanceRepository.findById(delta.accountId).orElse(null) ?: throw BalanceNotFoundException(delta.accountId)
+                throw InsufficientDepositException(delta.accountId, balance.balance, delta.debit - delta.credit)
             }
         }
     }

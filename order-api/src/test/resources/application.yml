@@ -72,6 +72,8 @@ resilience4j:
         wait-duration-in-open-state: 1s
         permitted-number-of-calls-in-half-open-state: 1
         automatic-transition-from-open-to-half-open-enabled: true
+        ignore-exceptions:
+          - com.example.order.client.ledger.LedgerConflictException
 
 management:
   health:

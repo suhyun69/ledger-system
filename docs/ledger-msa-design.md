@@ -24,7 +24,7 @@ member-api, order-api 와 같은 구조다 (Spring MVC, CQRS: 쓰기 JPA / 읽�
 | reference_id | `order:{orders.no}` |
 | effective_at | 결제완료 이력 INSERT 시각 (`order_histories.created_at`) |
 | recorded_at | ledger 가 기록한 시각, DB `NOW()` |
-| amount | 결제 총액 `totalAmount` (= `orders.amount + fee`, 구매자가 낸 금액) |
+| amount | 결제수단으로 낸 결제 금액 `paymentAmount` (= `orders.amount + fee - deposit_amount`). 0원이면 보내지 않는다 |
 
 | 결제수단 | 차변 | 대변 |
 |---|---|---|
@@ -32,7 +32,7 @@ member-api, order-api 와 같은 구조다 (Spring MVC, CQRS: 쓰기 JPA / 읽�
 | BANK_TRANSFER | `1120 계좌이체 미수금` | `2100 주문결제보관금` |
 | MOBILE | `1130 휴대폰 결제 미수금` | `2100 주문결제보관금` |
 
-포인트는 아직 원장에 기록하지 않는다 (결제완료·구매확정 모두).
+포인트 결제는 없다 (결제수단에서 삭제). 회원 예치금 사용이 그 역할을 한다 (1-4b).
 
 계정과 차변·대변은 **ledger 가 정한다** (`LedgerEventType` 의 분개 규칙). 호출하는 서비스는 이벤트와 금액만 보낸다.
 새 이벤트를 추가할 때는 `LedgerEventType` 에 규칙을 하나 더하면 되고, 모든 규칙은 차변 합 = 대변 합이어야 한다(기록 전에 검사).
@@ -89,6 +89,29 @@ order-api 가 `PAID`·`PREPARING` → `CANCELLED` 이력 커밋 뒤 결제수단
 
 - `event_id=deposit_charge:{요청 UUID}`, `reference_id=member:{회원 id}`. 폼을 열 때 만든 UUID 라 같은 제출을 다시 보내도 한 번만 기록되고, 성공하면 새 UUID 를 만든다.
 - 회원 계정이 없으면 다른 회원 계정 이벤트처럼 분개 전에 만든다.
+
+## 1-4b. 흐름: 예치금을 쓴 주문 (예약 → 결제완료 / 취소)
+
+`2110 예치금 결제 예약금` (부채, V6): 주문 생성부터 결제완료까지 예치금을 묶어 둔다. 예 (예치금 4,000 + 카드 6,000 = 저장 금액 10,000):
+
+| 시점 | event_type | 차변 | 대변 | 금액 |
+|---|---|---|---|---|
+| 주문 생성 | `DEPOSIT_RESERVED` | 구매자 `회원 예치금` | `2110` | 4,000 |
+| 결제완료 | `CREDIT_CARD_PAYMENT_COMPLETED` | `1111` | `2100` | 6,000 |
+| 〃 | `DEPOSIT_PAYMENT_COMPLETED` | `2110` | `2100` | 4,000 |
+| 구매확정 | `PURCHASE_CONFIRMED` | `2100` 10,000 | 판매자 `회원 예치금` 9,000 / `4100` 1,000 | 10,000 |
+| 결제 전 취소 | `DEPOSIT_RESERVATION_RELEASED` | `2110` | 구매자 `회원 예치금` | 4,000 |
+| 결제 후 취소 | 결제수단별 취소 | `2100` | `1111` (계좌이체는 구매자 `회원 예치금`) | 6,000 |
+| 〃 | `DEPOSIT_PAYMENT_CANCELLED` | `2100` | 구매자 `회원 예치금` | 4,000 |
+
+- 결제완료 뒤 `2100` 에는 저장 금액 전체가 쌓이므로 구매확정 분개는 예치금 사용과 무관하다.
+- `DEPOSIT_RESERVED`·`DEPOSIT_RESERVATION_RELEASED`·`DEPOSIT_PAYMENT_CANCELLED` 는 `buyerId` 가 필요하다 (없으면 `400`).
+- 같은 이력에서 나가는 두 요청은 `event_id` 가 같고 `event_type` 이 달라 각각 한 번씩 기록된다.
+- **잔액 부족**: 전기 쿼리는 회원 계정(`owner_type IS NOT NULL`)의 잔액이 음수가 되면 바꾸지 않는다. 그러면 `409 예치금 잔액이 부족합니다` 로 거래·분개까지 롤백한다.
+  조건 검사와 갱신이 한 UPDATE 라 행 잠금 안에서 판단되므로 동시에 예약해도 잔액보다 많이 빠지지 않는다.
+- **주문 생성과의 일관성**: order-api 는 주문·이력을 저장한 트랜잭션 안에서 예약을 동기 호출한다. 409 면 주문도 `409`, 그 밖의 실패면 `503` 이고 주문은 롤백된다.
+  예약은 기록됐는데 주문 커밋이 실패하면 예약만 남는다. 자동 해제는 하지 않고 ERROR 로그로 남긴다
+  (예약 여부를 모르는 채로 해제를 보내면 예치금을 만들어 낼 수 있어서다). 409 는 서킷브레이커 실패로 세지 않는다.
 
 ## 1-5. 전기 (Posting): 계정별 잔액
 

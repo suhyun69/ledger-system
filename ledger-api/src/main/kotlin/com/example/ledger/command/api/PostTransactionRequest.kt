@@ -22,7 +22,7 @@ data class PostTransactionRequest(
     val fee: Long? = null,
     @field:Schema(description = "판매자 회원 id. PURCHASE_CONFIRMED 에 필요 (회원 예치금 계정)", example = "3")
     val sellerId: Long? = null,
-    @field:Schema(description = "구매자 회원 id. BANK_TRANSFER_PAYMENT_CANCELLED 에 필요 (회원 예치금 계정)", example = "5")
+    @field:Schema(description = "구매자 회원 id. BANK_TRANSFER_PAYMENT_CANCELLED, DEPOSIT_RESERVED·RESERVATION_RELEASED·PAYMENT_CANCELLED 에 필요 (회원 예치금 계정)", example = "5")
     val buyerId: Long? = null,
     @field:Schema(description = "예치금 충전 회원 id. DEPOSIT_CHARGED 에 필요 (회원 예치금 계정)", example = "5")
     val memberId: Long? = null,

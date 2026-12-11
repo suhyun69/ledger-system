@@ -77,6 +77,8 @@ resilience4j:
         wait-duration-in-open-state: 10s
         permitted-number-of-calls-in-half-open-state: 3
         automatic-transition-from-open-to-half-open-enabled: true
+        ignore-exceptions:
+          - com.example.order.client.ledger.LedgerConflictException   # 409 (예치금 잔액 부족) 는 장애가 아님
 
 management:
   health:

@@ -104,6 +104,45 @@ enum class LedgerEventType {
             Posting(AccountRef.System(ORDINARY_DEPOSIT), Direction.DEBIT, input.amount),
             Posting(AccountRef.Member(input.memberId!!), Direction.CREDIT, input.amount),
         )
+    },
+
+    /**
+     * 예치금 사용 예약 (예치금을 쓴 주문 생성): 회원 예치금(구매자) 차변 / 예치금 결제 예약금(2110) 대변, 예치금 사용 금액.
+     * 예치금이 모자라면 409 로 기록하지 않는다.
+     */
+    DEPOSIT_RESERVED {
+        override fun validate(input: PostingInput) = requireBuyer(input)
+        override fun postings(input: PostingInput) = listOf(
+            Posting(AccountRef.Member(input.buyerId!!), Direction.DEBIT, input.amount),
+            Posting(AccountRef.System(DEPOSIT_RESERVATION), Direction.CREDIT, input.amount),
+        )
+    },
+
+    /** 예치금 결제완료 (결제완료): 예치금 결제 예약금(2110) 차변 / 주문결제보관금(2100) 대변, 예치금 사용 금액 */
+    DEPOSIT_PAYMENT_COMPLETED {
+        override fun validate(input: PostingInput): String? = null
+        override fun postings(input: PostingInput) = listOf(
+            Posting(AccountRef.System(DEPOSIT_RESERVATION), Direction.DEBIT, input.amount),
+            Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.CREDIT, input.amount),
+        )
+    },
+
+    /** 예치금 예약 해제 (결제 전 취소): 예치금 결제 예약금(2110) 차변 / 회원 예치금(구매자) 대변 */
+    DEPOSIT_RESERVATION_RELEASED {
+        override fun validate(input: PostingInput) = requireBuyer(input)
+        override fun postings(input: PostingInput) = listOf(
+            Posting(AccountRef.System(DEPOSIT_RESERVATION), Direction.DEBIT, input.amount),
+            Posting(AccountRef.Member(input.buyerId!!), Direction.CREDIT, input.amount),
+        )
+    },
+
+    /** 예치금 결제 취소 (결제 후 취소): 주문결제보관금(2100) 차변 / 회원 예치금(구매자) 대변. 예치금으로 돌려준다 */
+    DEPOSIT_PAYMENT_CANCELLED {
+        override fun validate(input: PostingInput) = requireBuyer(input)
+        override fun postings(input: PostingInput) = listOf(
+            Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.DEBIT, input.amount),
+            Posting(AccountRef.Member(input.buyerId!!), Direction.CREDIT, input.amount),
+        )
     };
 
     /** 이 이벤트에 맞지 않는 입력이면 사유, 맞으면 null */
@@ -117,6 +156,7 @@ enum class LedgerEventType {
         const val BANK_TRANSFER_RECEIVABLE = "1120"
         const val MOBILE_RECEIVABLE = "1130"
         const val ORDER_PAYMENT_HOLDING = "2100"
+        const val DEPOSIT_RESERVATION = "2110"
         const val FEE_REVENUE = "4100"
 
         /** 결제완료: 결제수단별 미수금 차변 / 주문결제보관금 대변, 결제 총액 */
@@ -130,6 +170,8 @@ enum class LedgerEventType {
             Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.DEBIT, amount),
             Posting(AccountRef.System(receivable), Direction.CREDIT, amount),
         )
+
+        private fun requireBuyer(input: PostingInput): String? = if (input.buyerId == null) "buyerId 가 필요합니다." else null
 
         fun from(value: String): LedgerEventType? = entries.firstOrNull { it.name == value }
     }
