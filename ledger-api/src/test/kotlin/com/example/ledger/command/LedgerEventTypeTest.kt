@@ -85,6 +85,25 @@ class LedgerEventTypeTest : FunSpec({
         LedgerEventType.DEPOSIT_PAYMENT_COMPLETED.validate(PostingInput(4_000)).shouldBeNull()
     }
 
+    test("결산 정리 분개: 종류별 차변·대변 계정, 종류 필수·모르는 종류는 사유") {
+        val type = LedgerEventType.ADJUSTING_ENTRY
+        mapOf(
+            "ACCRUED_REVENUE" to ("1150" to "4100"),
+            "ACCRUED_EXPENSE" to ("5100" to "2200"),
+            "PREPAID_EXPENSE" to ("1160" to "5100"),
+            "UNEARNED_REVENUE" to ("4100" to "2300"),
+            "BAD_DEBT_ALLOWANCE" to ("5200" to "1119"),
+        ).forEach { (adjustment, accounts) ->
+            type.validate(PostingInput(3_000, adjustmentType = adjustment)).shouldBeNull()
+            type.postings(PostingInput(3_000, adjustmentType = adjustment)) shouldBe listOf(
+                Posting(AccountRef.System(accounts.first), Direction.DEBIT, 3_000),
+                Posting(AccountRef.System(accounts.second), Direction.CREDIT, 3_000),
+            )
+        }
+        type.validate(PostingInput(3_000)).shouldNotBeNull()
+        type.validate(PostingInput(3_000, adjustmentType = "DEPRECIATION")).shouldNotBeNull()
+    }
+
     test("구매확정: 2100 차변 총액 / 회원 예치금 대변 총액-수수료, 4100 대변 수수료") {
         LedgerEventType.PURCHASE_CONFIRMED.postings(PostingInput(10_000, fee = 1_000, sellerId = 3)) shouldBe listOf(
             Posting(AccountRef.System("2100"), Direction.DEBIT, 10_000),
@@ -123,7 +142,7 @@ class LedgerEventTypeTest : FunSpec({
     }
 
     test("모든 이벤트의 분개는 차변 합 = 대변 합") {
-        val input = PostingInput(12_345, fee = 1_234, sellerId = 1, buyerId = 2, memberId = 3)
+        val input = PostingInput(12_345, fee = 1_234, sellerId = 1, buyerId = 2, memberId = 3, adjustmentType = "ACCRUED_REVENUE")
         LedgerEventType.entries.forEach { type ->
             val postings = type.postings(input)
             postings.filter { it.direction == Direction.DEBIT }.sumOf { it.amount } shouldBe

@@ -7,12 +7,15 @@ import {
   createOrder,
   GatewayError,
   getAccountLedger,
-  getAccounts,
+  getAdjustingEntries,
+  getTrialBalance,
+  postAdjustingEntry,
   getMemberAccount,
   joinMember,
 } from "@/lib/gateway";
+import { ADJUSTMENT_TYPES } from "@/lib/ledger-labels";
 import { STATUS_LABEL } from "@/lib/order-rules";
-import type { AccountLedger, ActionState, LedgerAccount, OrderStatus } from "@/lib/types";
+import type { AccountLedger, ActionState, LedgerAccount, LedgerTransaction, OrderStatus } from "@/lib/types";
 
 // 로컬 개발용 대시보드. 인증은 없고, 구매자/판매자 규칙은 order-api 가 판단한다. 여기서는 입력만 확인한다.
 
@@ -137,12 +140,53 @@ export async function loadMemberDeposit(
 }
 
 /** 시산표: 모든 계정의 전기된 잔액과 조회 시각 */
-export async function loadTrialBalance(): Promise<
-  { ok: true; accounts: LedgerAccount[]; at: string } | { ok: false; message: string }
+export async function loadTrialBalance(adjusted: boolean): Promise<
+  | { ok: true; accounts: LedgerAccount[]; before: LedgerAccount[] | null; at: string }
+  | { ok: false; message: string }
 > {
   try {
-    return { ok: true, accounts: await getAccounts(), at: new Date().toISOString() };
+    // 수정 후 시산표는 수정 전과 비교해 정리 분개로 바뀐 계정을 표시한다
+    const [accounts, before] = await Promise.all([getTrialBalance(adjusted), adjusted ? getTrialBalance(false) : null]);
+    return { ok: true, accounts, before, at: new Date().toISOString() };
   } catch (e) {
     return { ok: false, message: errorMessage(e) };
+  }
+}
+
+/** 결산 정리 분개 모달: 기록한 정리 분개와 미수금 잔액 (대손충당금 금액을 정할 때 본다) */
+export async function loadAdjustments(): Promise<
+  { ok: true; entries: LedgerTransaction[]; receivables: number; allowance: number } | { ok: false; message: string }
+> {
+  try {
+    const [entries, accounts] = await Promise.all([getAdjustingEntries(), getTrialBalance(true)]);
+    const balanceOf = (codes: string[]) =>
+      accounts.filter((a) => codes.includes(a.accountCode)).reduce((sum, a) => sum + a.balance, 0);
+    return {
+      ok: true,
+      entries: entries.content,
+      receivables: balanceOf(["1111", "1120", "1130"]),
+      allowance: balanceOf(["1119"]),
+    };
+  } catch (e) {
+    return { ok: false, message: errorMessage(e) };
+  }
+}
+
+/** 결산 정리 분개 기록 (ledger-api ADJUSTING_ENTRY) */
+export async function recordAdjustment(prev: ActionState, form: FormData): Promise<ActionState> {
+  const adjustmentType = text(form, "adjustmentType");
+  const amount = positiveInt(form, "amount");
+  const memo = text(form, "memo");
+  const requestId = text(form, "requestId");
+  const type = ADJUSTMENT_TYPES.find((t) => t.value === adjustmentType);
+  if (!type) return fail(prev, "정리 분개 종류를 고르세요.");
+  if (!amount) return fail(prev, "금액은 1원 이상이어야 합니다.");
+  if (memo.length > 200) return fail(prev, "메모는 200자까지 쓸 수 있어요.");
+  if (!/^[0-9a-f-]{36}$/.test(requestId)) return fail(prev, "요청 id 가 올바르지 않습니다. 모달을 다시 열어 주세요.");
+  try {
+    await postAdjustingEntry(type.value, amount, memo, requestId);
+    return done(prev, `${type.label} ${amount.toLocaleString()}원 기록`);
+  } catch (e) {
+    return fail(prev, errorMessage(e));
   }
 }

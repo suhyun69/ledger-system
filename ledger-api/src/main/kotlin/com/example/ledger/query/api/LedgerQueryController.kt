@@ -20,13 +20,25 @@ class LedgerQueryController(
     private val ledgerQueryService: LedgerQueryService,
 ) {
 
-    @Operation(summary = "원장 거래 목록", description = "분개 포함, 최신순. referenceId(예: order:1)로 거를 수 있다. size 는 최대 100")
+    @Operation(
+        summary = "원장 거래 목록",
+        description = "분개 포함, 최신순. referenceId(예: order:1), eventType(예: ADJUSTING_ENTRY)으로 거를 수 있다. size 는 최대 100",
+    )
     @GetMapping("/transactions")
     fun getTransactions(
         @RequestParam(required = false) referenceId: String?,
+        @RequestParam(required = false) eventType: String?,
         @RequestParam(defaultValue = "0") page: Int,
         @RequestParam(defaultValue = "20") size: Int,
-    ): PageResponse<TransactionView> = ledgerQueryService.getTransactions(referenceId, page, size)
+    ): PageResponse<TransactionView> = ledgerQueryService.getTransactions(referenceId, page, size, eventType)
+
+    @Operation(
+        summary = "시산표",
+        description = "모든 계정의 차변·대변 합계와 잔액. adjusted=true(기본) 수정 후 시산표, false 면 결산 정리 분개(ADJUSTING_ENTRY)를 뺀 수정 전 시산표",
+    )
+    @GetMapping("/trial-balance")
+    fun getTrialBalance(@RequestParam(defaultValue = "true") adjusted: Boolean): List<AccountBalanceView> =
+        ledgerQueryService.getTrialBalance(adjusted)
 
     @Operation(summary = "원장 거래 단건", description = "분개 포함")
     @GetMapping("/transactions/{transactionId}")

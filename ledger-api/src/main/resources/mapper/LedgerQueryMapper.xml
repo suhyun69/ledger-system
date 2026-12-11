@@ -11,6 +11,7 @@
             <arg column="reference_id" javaType="string" name="referenceId"/>
             <arg column="effective_at" javaType="java.time.OffsetDateTime" name="effectiveAt"/>
             <arg column="recorded_at" javaType="java.time.OffsetDateTime" name="recordedAt"/>
+            <arg column="memo" javaType="string" name="memo"/>
         </constructor>
     </resultMap>
 
@@ -58,7 +59,7 @@
     </resultMap>
 
     <sql id="transactionColumns">
-        transaction_id, event_type, event_id, reference_id, effective_at, recorded_at
+        transaction_id, event_type, event_id, reference_id, effective_at, recorded_at, memo
     </sql>
 
     <select id="findTransaction" resultMap="transactionRow">
@@ -72,6 +73,7 @@
         FROM ledger_transactions
         <where>
             <if test="referenceId != null">reference_id = #{referenceId}</if>
+            <if test="eventType != null">AND event_type = #{eventType}</if>
         </where>
         ORDER BY transaction_id DESC
         LIMIT #{limit} OFFSET #{offset}
@@ -82,6 +84,7 @@
         FROM ledger_transactions
         <where>
             <if test="referenceId != null">reference_id = #{referenceId}</if>
+            <if test="eventType != null">AND event_type = #{eventType}</if>
         </where>
     </select>
 
@@ -105,6 +108,34 @@
             <if test="accountId != null">a.account_id = #{accountId}</if>
             <if test="ownerType != null">AND a.owner_type = #{ownerType} AND a.owner_id = #{ownerId}</if>
         </where>
+        ORDER BY a.owner_type IS NOT NULL, length(a.account_code), a.account_code
+    </select>
+
+    <!--
+        시산표. 수정 후(adjusted=true)는 ledger_balances 그대로, 수정 전(false)은 결산 정리 분개(ADJUSTING_ENTRY)의 금액을 계정별로 뺀다.
+        잔액은 정상 잔액 방향 기준 (DEBIT 계정 = 차변 - 대변, CREDIT 계정 = 대변 - 차변).
+    -->
+    <select id="findTrialBalance" resultMap="accountBalanceView">
+        SELECT a.account_id, a.account_code, a.account_name, a.account_type, a.normal_balance, a.currency,
+               a.owner_type, a.owner_id,
+               b.debit_total - COALESCE(adj.debit, 0) AS debit_total,
+               b.credit_total - COALESCE(adj.credit, 0) AS credit_total,
+               b.balance - CASE a.normal_balance
+                               WHEN 'DEBIT' THEN COALESCE(adj.debit, 0) - COALESCE(adj.credit, 0)
+                               ELSE COALESCE(adj.credit, 0) - COALESCE(adj.debit, 0)
+                           END AS balance,
+               b.updated_at
+        FROM ledger_accounts a
+        JOIN ledger_balances b ON b.account_id = a.account_id
+        LEFT JOIN (
+            SELECT e.account_id,
+                   SUM(e.amount) FILTER (WHERE e.direction = 'DEBIT') AS debit,
+                   SUM(e.amount) FILTER (WHERE e.direction = 'CREDIT') AS credit
+            FROM ledger_entries e
+            JOIN ledger_transactions t ON t.transaction_id = e.transaction_id
+            WHERE t.event_type = 'ADJUSTING_ENTRY' AND NOT #{adjusted}
+            GROUP BY e.account_id
+        ) adj ON adj.account_id = a.account_id
         ORDER BY a.owner_type IS NOT NULL, length(a.account_code), a.account_code
     </select>
 

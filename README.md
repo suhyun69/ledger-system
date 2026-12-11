@@ -106,10 +106,11 @@ make up
 | GET | `/api/v1/orders/{orderNo}/histories` | 주문 당사자 | 주문 변경 이력 |
 | GET | `/api/v1/admin/orders?status=PAID` | - | 주문 목록 |
 | GET | `/api/v1/admin/orders/histories` | - | 전체 주문 변경 이력 (최신순) |
-| POST | `/api/v1/ledger/transactions` | - | 원장 기록 `{"eventType","eventId","referenceId","effectiveAt","amount","fee"?,"sellerId"?,"buyerId"?,"memberId"?}` → 처음 `201`, 같은 이벤트 `200` |
+| POST | `/api/v1/ledger/transactions` | - | 원장 기록 `{"eventType","eventId","referenceId","effectiveAt","amount","fee"?,"sellerId"?,"buyerId"?,"memberId"?,"adjustmentType"?,"memo"?}` → 처음 `201`, 같은 이벤트 `200` |
 | PUT | `/api/v1/ledger/accounts/members/{memberId}` | - | 회원 계정(회원 예치금) 생성 → 처음 `201`, 이미 있으면 `200` |
 | GET | `/api/v1/ledger/accounts/members/{memberId}` | - | 회원 계정과 잔액 (없으면 `404`) |
-| GET | `/api/v1/ledger/transactions?referenceId=order:1` | - | 원장 거래 목록 (분개 포함, 최신순) |
+| GET | `/api/v1/ledger/transactions?referenceId=order:1` | - | 원장 거래 목록 (분개 포함, 최신순). `eventType=ADJUSTING_ENTRY` 로도 거름 |
+| GET | `/api/v1/ledger/trial-balance?adjusted=true` | - | 시산표: 계정별 합계·잔액. `adjusted=false` 면 결산 정리 분개를 뺀 수정 전 시산표 |
 | GET | `/api/v1/ledger/transactions/{transactionId}` | - | 원장 거래 단건 |
 | GET | `/api/v1/ledger/accounts` | - | 계정별 차변·대변 합과 잔액 (`ledger_balances`) |
 | GET | `/api/v1/ledger/accounts/{accountId}` | - | 계정과 잔액, 마지막 전기 시각 (없으면 `404`) |

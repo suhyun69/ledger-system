@@ -13,11 +13,15 @@ interface LedgerQueryMapper {
 
     fun findTransactions(
         @Param("referenceId") referenceId: String?,
+        @Param("eventType") eventType: String?,
         @Param("limit") limit: Int,
         @Param("offset") offset: Long,
     ): List<TransactionRow>
 
-    fun countTransactions(@Param("referenceId") referenceId: String?): Long
+    fun countTransactions(@Param("referenceId") referenceId: String?, @Param("eventType") eventType: String?): Long
+
+    /** 시산표: [adjusted] 가 false 면 결산 정리 분개를 뺀 수정 전 잔액 */
+    fun findTrialBalance(@Param("adjusted") adjusted: Boolean): List<AccountBalanceView>
 
     fun findEntries(@Param("transactionIds") transactionIds: List<Long>): List<EntryView>
 

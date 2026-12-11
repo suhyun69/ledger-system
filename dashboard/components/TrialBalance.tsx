@@ -3,30 +3,54 @@
 import { useEffect, useState } from "react";
 import { loadTrialBalance } from "@/app/actions";
 import { ACCOUNT_TYPE_LABEL } from "@/lib/ledger-labels";
+import { AdjustingEntries, FinancialStatements } from "./Closing";
 import type { LedgerAccount } from "@/lib/types";
 import { won } from "./format";
 import { Modal } from "./Modal";
 
-/** 보드 제목 오른쪽 버튼: 누르면 지금 잔액으로 시산표를 작성해 모달로 띄운다 */
-export function TrialBalanceButton() {
-  const [open, setOpen] = useState(false);
+type Panel = "before" | "adjust" | "after" | "statements";
+
+const BUTTONS: { panel: Panel; label: string; title: string; color: string }[] = [
+  { panel: "before", label: "시산표 작성", title: "수정 전 합계잔액시산표", color: "bg-nb-lime" },
+  { panel: "adjust", label: "결산 정리 분개", title: "결산 정리 분개", color: "bg-nb-yellow" },
+  { panel: "after", label: "수정 후 시산표 작성", title: "수정 후 합계잔액시산표", color: "bg-nb-blue" },
+  { panel: "statements", label: "재무제표 작성", title: "재무제표", color: "bg-nb-violet" },
+];
+
+/**
+ * 보드 제목 오른쪽 결산 버튼: 수정 전 시산표 → 결산 정리 분개 → 수정 후 시산표 → 재무제표.
+ * 모달은 열 때마다 본문을 새로 그리므로 매번 최신 잔액을 불러온다.
+ */
+export function ClosingToolbar() {
+  const [open, setOpen] = useState<Panel | null>(null);
+  const current = BUTTONS.find((b) => b.panel === open);
   return (
-    <>
-      <button type="button" onClick={() => setOpen(true)} className="nb-press bg-nb-lime px-4 py-2 font-bold">
-        시산표 작성
-      </button>
-      <Modal open={open} onClose={() => setOpen(false)} title="합계잔액시산표" color="bg-nb-lime" wide>
-        {/* 모달은 열 때마다 본문을 새로 그리므로 매번 최신 잔액을 불러온다 */}
-        <TrialBalance />
+    <div className="flex flex-wrap gap-2">
+      {BUTTONS.map((b) => (
+        <button key={b.panel} type="button" onClick={() => setOpen(b.panel)} className={`nb-press px-4 py-2 font-bold ${b.color}`}>
+          {b.label}
+        </button>
+      ))}
+      <Modal
+        open={open !== null}
+        onClose={() => setOpen(null)}
+        title={current?.title ?? ""}
+        color={current?.color ?? "bg-nb-lime"}
+        wide
+      >
+        {open === "before" && <TrialBalance adjusted={false} />}
+        {open === "adjust" && <AdjustingEntries />}
+        {open === "after" && <TrialBalance adjusted />}
+        {open === "statements" && <FinancialStatements />}
       </Modal>
-    </>
+    </div>
   );
 }
 
 type Load =
   | { state: "loading" }
   | { state: "error"; message: string }
-  | { state: "done"; accounts: LedgerAccount[]; at: string };
+  | { state: "done"; accounts: LedgerAccount[]; before: LedgerAccount[] | null; at: string };
 
 /** "2026-12-11T07:56:44.639Z" → "2026-12-11 07:56:44 UTC" (다른 화면처럼 서버 시각 그대로) */
 function utc(value: string): string {
@@ -35,20 +59,23 @@ function utc(value: string): string {
 }
 
 /**
- * 합계잔액시산표: 계정별 차변·대변 합계(ledger_balances)와 잔액.
+ * 합계잔액시산표: 계정별 차변·대변 합계와 잔액.
+ * 수정 전(adjusted=false)은 결산 정리 분개를 뺀 잔액, 수정 후는 지금 잔액(ledger_balances)이다.
  * 잔액은 합계가 큰 쪽에 적는다. 차변 합계 = 대변 합계, 차변 잔액 = 대변 잔액이면 균형.
  */
-function TrialBalance() {
+function TrialBalance({ adjusted }: { adjusted: boolean }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   useEffect(() => {
     let alive = true;
-    loadTrialBalance().then((r) => {
-      if (alive) setLoad(r.ok ? { state: "done", accounts: r.accounts, at: r.at } : { state: "error", message: r.message });
+    loadTrialBalance(adjusted).then((r) => {
+      if (alive) {
+        setLoad(r.ok ? { state: "done", accounts: r.accounts, before: r.before, at: r.at } : { state: "error", message: r.message });
+      }
     });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [adjusted]);
 
   if (load.state === "loading") return <p className="text-sm font-semibold">시산표를 작성하는 중…</p>;
   if (load.state === "error") {
@@ -70,6 +97,10 @@ function TrialBalance() {
   const debitBalance = total((r) => r.debitBalance);
   const creditBalance = total((r) => r.creditBalance);
   const balanced = debitTotal === creditTotal && debitBalance === creditBalance;
+  // 수정 후 시산표: 정리 분개로 잔액이 바뀐 계정 (수정 전 잔액과의 차이)
+  const beforeBalance = new Map(load.before?.map((a) => [a.accountId, a.balance]));
+  const changeOf = (r: LedgerAccount) => (load.before ? r.balance - (beforeBalance.get(r.accountId) ?? 0) : 0);
+  const changedCount = rows.filter((r) => changeOf(r) !== 0).length;
 
   // 회계 등식: 자산 + 비용 = 부채 + 자본 + 수익 (정상 잔액 방향 기준 잔액)
   const byType = (type: string) => rows.filter((r) => r.accountType === type).reduce((sum, r) => sum + r.balance, 0);
@@ -94,6 +125,13 @@ function TrialBalance() {
           {balanced ? "균형" : "불균형"}
         </span>
         <span className="font-semibold">계정 {rows.length}개</span>
+        <span className="font-semibold text-nb-ink/70">
+          {adjusted
+            ? load.before
+              ? `결산 정리 분개로 바뀐 계정 ${changedCount}개`
+              : ""
+            : "결산 정리 분개 반영 전"}
+        </span>
         <span className="ml-auto font-mono text-xs text-nb-ink/60">기준 {utc(load.at)}</span>
       </div>
 
@@ -128,6 +166,12 @@ function TrialBalance() {
                   <span className="text-xs font-semibold text-nb-ink/60">
                     {ACCOUNT_TYPE_LABEL[r.accountType] ?? r.accountType}
                   </span>
+                  {changeOf(r) !== 0 && (
+                    <span className="ml-1 border-2 border-nb-ink bg-nb-yellow px-1 font-mono text-xs font-bold">
+                      정리 {changeOf(r) > 0 ? "+" : "−"}
+                      {won(Math.abs(changeOf(r)))}
+                    </span>
+                  )}
                 </th>
                 {cell(r.creditTotal)}
                 {cell(r.creditBalance, true)}

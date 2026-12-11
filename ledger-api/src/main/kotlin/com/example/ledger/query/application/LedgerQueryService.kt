@@ -20,19 +20,23 @@ class LedgerQueryService(private val mapper: LedgerQueryMapper) {
         return TransactionView.of(row, mapper.findEntries(listOf(transactionId)))
     }
 
-    fun getTransactions(referenceId: String?, page: Int, size: Int): PageResponse<TransactionView> {
+    fun getTransactions(referenceId: String?, page: Int, size: Int, eventType: String? = null): PageResponse<TransactionView> {
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, MAX_PAGE_SIZE)
         val reference = referenceId?.takeIf { it.isNotBlank() }
-        val rows = mapper.findTransactions(reference, safeSize, safePage.toLong() * safeSize)
+        val type = eventType?.takeIf { it.isNotBlank() }
+        val rows = mapper.findTransactions(reference, type, safeSize, safePage.toLong() * safeSize)
         val entries = if (rows.isEmpty()) emptyMap() else mapper.findEntries(rows.map { it.transactionId }).groupBy { it.transactionId }
         return PageResponse(
             content = rows.map { TransactionView.of(it, entries[it.transactionId].orEmpty()) },
             page = safePage,
             size = safeSize,
-            totalElements = mapper.countTransactions(reference),
+            totalElements = mapper.countTransactions(reference, type),
         )
     }
+
+    /** 시산표: 수정 후는 지금 잔액, 수정 전은 결산 정리 분개를 뺀 잔액 */
+    fun getTrialBalance(adjusted: Boolean): List<AccountBalanceView> = mapper.findTrialBalance(adjusted)
 
     fun getAccountBalances(): List<AccountBalanceView> = mapper.findAccountBalances()
 

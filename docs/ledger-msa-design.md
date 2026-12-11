@@ -129,7 +129,25 @@ order-api 가 `PAID`·`PREPARING` → `CANCELLED` 이력 커밋 뒤 결제수단
 - 잔액 조회(`/accounts`, `/accounts/{id}`, `/accounts/members/{id}`)는 분개를 다시 더하지 않고 `ledger_balances` 를 읽는다.
 - 잔액과 분개 합계가 어긋났는지 맞춰 보는 배치는 아직 없다 (통합 테스트가 매번 전체 계정을 대조한다).
 
-## 2. 스키마 (`V1__create_ledger.sql` ~ `V5__create_ledger_balances.sql`)
+## 1-6. 결산: 정리 분개 → 수정 후 시산표 → 재무제표
+
+수정 전 시산표에 빠진 발생주의 항목과 가치 변동을 `ADJUSTING_ENTRY` 로 추가 기록한다 (dashboard `결산 정리 분개`). 종류(`adjustmentType`)가 계정을 정한다:
+
+| adjustmentType | 이름 | 차변 | 대변 |
+|---|---|---|---|
+| `ACCRUED_REVENUE` | 미수수익 계상 | `1150 미수수익` | `4100 판매수수료 수익` |
+| `ACCRUED_EXPENSE` | 미지급비용 계상 | `5100 지급수수료` | `2200 미지급비용` |
+| `PREPAID_EXPENSE` | 선급비용 정리 | `1160 선급비용` | `5100 지급수수료` |
+| `UNEARNED_REVENUE` | 선수수익 정리 | `4100 판매수수료 수익` | `2300 선수수익` |
+| `BAD_DEBT_ALLOWANCE` | 대손충당금 설정 | `5200 대손상각비` | `1119 대손충당금` (자산 차감, 정상 잔액 대변) |
+
+- V7 이 위 계정과 `3100 이익잉여금`(자본), `ledger_transactions.memo` 를 추가했다. 감가상각·재고 평가는 대상 자산이 없어 넣지 않았다.
+- `event_id=adjustment:{요청 UUID}`, `reference_id=adjustment:{종류}`, `memo` 는 200자까지. 정리 분개는 지우지 않는다 (반대 종류로 상쇄).
+- `GET /trial-balance?adjusted=true` 는 `ledger_balances` 그대로(수정 후), `false` 는 계정별로 정리 분개 금액을 뺀 값(수정 전)이다.
+- 재무제표는 dashboard 가 수정 후 시산표로 계산한다: 손익계산서(수익 - 비용 = 당기순이익), 재무상태표(자산 - 차감 계정 = 부채 + 자본 + 당기순이익).
+- 결산 기간이 없다: 처음부터 지금까지 전체가 한 기간이다. 마감 분개(수익·비용 → 이익잉여금)와 다음 기간 재수정 분개는 하지 않는다.
+
+## 2. 스키마 (`V1__create_ledger.sql` ~ `V7__closing_adjustment_accounts.sql`)
 
 - V2: `ledger_accounts.owner_type`, `owner_id` 추가 (둘 다 있거나 둘 다 없음, 쌍으로 유니크), 시퀀스 `member_account_code_seq START 10000`,
   2100 이름을 `주문결제보관금` 으로, `4100 판매수수료 수익 (REVENUE, CREDIT)` 추가.
@@ -166,7 +184,8 @@ order-api 가 `PAID`·`PREPARING` → `CANCELLED` 이력 커밋 뒤 결제수단
 | 메서드 | 경로 | 설명 |
 |---|---|---|
 | POST | `/api/v1/ledger/transactions` | 원장 기록. 처음 `201`, 같은 이벤트 `200`, 모르는 eventType·검증 실패 `400`. 응답은 분개 포함 거래 |
-| GET | `/api/v1/ledger/transactions?referenceId=&page=&size=` | 거래 목록 (분개 포함, 최신순, size 최대 100) |
+| GET | `/api/v1/ledger/transactions?referenceId=&eventType=&page=&size=` | 거래 목록 (분개·메모 포함, 최신순, size 최대 100) |
+| GET | `/api/v1/ledger/trial-balance?adjusted=` | 시산표. `true`(기본) 수정 후, `false` 결산 정리 분개를 뺀 수정 전 |
 | GET | `/api/v1/ledger/transactions/{transactionId}` | 거래 단건, 없으면 `404` |
 | GET | `/api/v1/ledger/accounts` | 계정별 차변 합, 대변 합, 잔액 (정상 잔액 방향 기준), 마지막 전기 시각 (`ledger_balances`) |
 | GET | `/api/v1/ledger/accounts/{accountId}` | 계정 단건과 잔액, 없으면 `404` |

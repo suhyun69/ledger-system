@@ -26,4 +26,8 @@ data class PostTransactionRequest(
     val buyerId: Long? = null,
     @field:Schema(description = "예치금 충전 회원 id. DEPOSIT_CHARGED 에 필요 (회원 예치금 계정)", example = "5")
     val memberId: Long? = null,
+    @field:Schema(description = "결산 정리 분개 종류. ADJUSTING_ENTRY 에 필요", example = "ACCRUED_REVENUE")
+    val adjustmentType: String? = null,
+    @field:Schema(description = "메모 (결산 정리 분개 등)", example = "12월 PG 수수료 미지급분")
+    @field:Size(max = 200) val memo: String? = null,
 )

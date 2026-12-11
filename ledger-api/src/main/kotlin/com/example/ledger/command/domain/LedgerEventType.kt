@@ -19,6 +19,8 @@ data class PostingInput(
     val buyerId: Long? = null,
     /** 예치금 충전 회원 id (DEPOSIT_CHARGED) */
     val memberId: Long? = null,
+    /** 결산 정리 분개 종류 ([AdjustmentType] 이름, ADJUSTING_ENTRY) */
+    val adjustmentType: String? = null,
 )
 
 /**
@@ -143,6 +145,24 @@ enum class LedgerEventType {
             Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.DEBIT, input.amount),
             Posting(AccountRef.Member(input.buyerId!!), Direction.CREDIT, input.amount),
         )
+    },
+
+    /** 결산 정리 분개: 종류([AdjustmentType])가 정한 차변 계정 / 대변 계정, 같은 금액 */
+    ADJUSTING_ENTRY {
+        override fun validate(input: PostingInput): String? = when {
+            input.adjustmentType == null -> "adjustmentType 이 필요합니다."
+            AdjustmentType.from(input.adjustmentType) == null ->
+                "지원하지 않는 adjustmentType 입니다. (${input.adjustmentType}, 가능: ${AdjustmentType.entries.joinToString { it.name }})"
+            else -> null
+        }
+
+        override fun postings(input: PostingInput): List<Posting> {
+            val type = AdjustmentType.from(input.adjustmentType)!!
+            return listOf(
+                Posting(AccountRef.System(type.debitCode), Direction.DEBIT, input.amount),
+                Posting(AccountRef.System(type.creditCode), Direction.CREDIT, input.amount),
+            )
+        }
     };
 
     /** 이 이벤트에 맞지 않는 입력이면 사유, 맞으면 null */

@@ -470,17 +470,78 @@ class LedgerApiIntegrationTest(
         }
     }
 
-    test("시스템 계정: 1100·1111·1120·1130·1140 자산, 2100 주문결제보관금, 2110 예치금 결제 예약금, 4100 판매수수료 수익") {
-        jdbcTemplate.queryForList("SELECT account_code, account_name, account_type FROM ledger_accounts WHERE owner_type IS NULL ORDER BY account_code")
-            .map { "${it["account_code"]} ${it["account_name"]} ${it["account_type"]}" } shouldBe listOf(
-            "1100 보통예금 ASSET",
-            "1111 카드 매출채권 ASSET",
-            "1120 계좌이체 미수금 ASSET",
-            "1130 휴대폰 결제 미수금 ASSET",
-            "1140 선불충전금 관리 자산 ASSET",
-            "2100 주문결제보관금 LIABILITY",
-            "2110 예치금 결제 예약금 LIABILITY",
-            "4100 판매수수료 수익 REVENUE",
+    context("결산 정리 분개와 수정 전·후 시산표") {
+        fun adjust(eventId: String, type: String, amount: Long, memo: String? = null) = post(
+            """{"eventType":"ADJUSTING_ENTRY","eventId":"$eventId","referenceId":"adjustment:$type","effectiveAt":"2026-12-31T23:59:00+09:00","amount":$amount,"adjustmentType":"$type"${memo?.let { ",\"memo\":\"$it\"" } ?: ""}}""",
+        )
+        fun trial(adjusted: Boolean): Map<String, Map<String, Long>> {
+            val body = mockMvc.get("/api/v1/ledger/trial-balance?adjusted=$adjusted").andExpect { status { isOk() } }
+                .andReturn().response.contentAsString
+            return jsonMapper.readTree(body).associate { node ->
+                node["accountCode"].asString() to listOf("debitTotal", "creditTotal", "balance").associateWith { node[it].asLong() }
+            }
+        }
+
+        test("종류별 계정으로 기록하고 메모를 남긴다. 모르는 종류는 400") {
+            adjust("adjustment:t1", "ACCRUED_EXPENSE", 1_500, "12월 PG 수수료").andExpect {
+                status { isCreated() }
+                jsonPath("$.eventType") { value("ADJUSTING_ENTRY") }
+                jsonPath("$.memo") { value("12월 PG 수수료") }
+                jsonPath("$.entries[0].accountCode") { value("5100") }
+                jsonPath("$.entries[0].direction") { value("DEBIT") }
+                jsonPath("$.entries[1].accountCode") { value("2200") }
+                jsonPath("$.entries[1].amount") { value(1_500) }
+            }
+            adjust("adjustment:t2", "DEPRECIATION", 100).andExpect { status { isBadRequest() } }
+            mockMvc.get("/api/v1/ledger/transactions?eventType=ADJUSTING_ENTRY&size=100").andExpect {
+                jsonPath("$.content[0].eventId") { value("adjustment:t1") }
+                jsonPath("$.content[*].eventType") { value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.`is`("ADJUSTING_ENTRY"))) }
+            }
+        }
+
+        test("수정 전 시산표는 정리 분개를 뺀 잔액, 수정 후는 지금 잔액. 둘 다 차변 합 = 대변 합") {
+            adjust("adjustment:t3", "ACCRUED_REVENUE", 2_000).andExpect { status { isCreated() } }
+            adjust("adjustment:t4", "BAD_DEBT_ALLOWANCE", 700).andExpect { status { isCreated() } }
+            val adjustedSum = { code: String, dir: String ->
+                count(
+                    "SELECT COALESCE(SUM(e.amount), 0) FROM ledger_entries e JOIN ledger_transactions t USING (transaction_id) " +
+                        "JOIN ledger_accounts a USING (account_id) WHERE t.event_type = 'ADJUSTING_ENTRY' AND a.account_code = ? AND e.direction = ?",
+                    code, dir,
+                )!!
+            }
+            val before = trial(adjusted = false)
+            val after = trial(adjusted = true)
+
+            after.getValue("1150").getValue("balance") - before.getValue("1150").getValue("balance") shouldBe adjustedSum("1150", "DEBIT")
+            after.getValue("4100").getValue("balance") - before.getValue("4100").getValue("balance") shouldBe
+                adjustedSum("4100", "CREDIT") - adjustedSum("4100", "DEBIT")
+            after.getValue("1119").getValue("balance") - before.getValue("1119").getValue("balance") shouldBe adjustedSum("1119", "CREDIT")
+            before.getValue("1150").getValue("debitTotal") shouldBe 0
+            listOf(before, after).forEach { tb ->
+                tb.values.sumOf { it.getValue("debitTotal") } shouldBe tb.values.sumOf { it.getValue("creditTotal") }
+            }
+        }
+    }
+
+    test("시스템 계정: 자산·부채·자본·수익·비용") {
+        jdbcTemplate.queryForList("SELECT account_code, account_name, account_type, normal_balance FROM ledger_accounts WHERE owner_type IS NULL ORDER BY account_code")
+            .map { "${it["account_code"]} ${it["account_name"]} ${it["account_type"]} ${it["normal_balance"]}" } shouldBe listOf(
+            "1100 보통예금 ASSET DEBIT",
+            "1111 카드 매출채권 ASSET DEBIT",
+            "1119 대손충당금 ASSET CREDIT",
+            "1120 계좌이체 미수금 ASSET DEBIT",
+            "1130 휴대폰 결제 미수금 ASSET DEBIT",
+            "1140 선불충전금 관리 자산 ASSET DEBIT",
+            "1150 미수수익 ASSET DEBIT",
+            "1160 선급비용 ASSET DEBIT",
+            "2100 주문결제보관금 LIABILITY CREDIT",
+            "2110 예치금 결제 예약금 LIABILITY CREDIT",
+            "2200 미지급비용 LIABILITY CREDIT",
+            "2300 선수수익 LIABILITY CREDIT",
+            "3100 이익잉여금 EQUITY CREDIT",
+            "4100 판매수수료 수익 REVENUE CREDIT",
+            "5100 지급수수료 EXPENSE DEBIT",
+            "5200 대손상각비 EXPENSE DEBIT",
         )
     }
 })

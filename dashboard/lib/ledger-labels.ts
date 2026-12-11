@@ -13,7 +13,22 @@ export const EVENT_TYPE_LABEL: Record<string, string> = {
   DEPOSIT_PAYMENT_COMPLETED: "예치금 결제",
   DEPOSIT_RESERVATION_RELEASED: "예치금 예약 해제",
   DEPOSIT_PAYMENT_CANCELLED: "예치금 환불",
+  ADJUSTING_ENTRY: "결산 정리",
 };
+
+/** 결산 정리 분개 종류 (ledger-api AdjustmentType 과 같은 계정) */
+export const ADJUSTMENT_TYPES = [
+  { value: "ACCRUED_REVENUE", label: "미수수익 계상", debit: "미수수익", credit: "판매수수료 수익", hint: "발생했지만 아직 못 받은 수익" },
+  { value: "ACCRUED_EXPENSE", label: "미지급비용 계상", debit: "지급수수료", credit: "미지급비용", hint: "발생했지만 아직 안 낸 비용" },
+  { value: "PREPAID_EXPENSE", label: "선급비용 정리", debit: "선급비용", credit: "지급수수료", hint: "낸 비용 중 다음 기간 몫" },
+  { value: "UNEARNED_REVENUE", label: "선수수익 정리", debit: "판매수수료 수익", credit: "선수수익", hint: "받은 수익 중 다음 기간 몫" },
+  { value: "BAD_DEBT_ALLOWANCE", label: "대손충당금 설정", debit: "대손상각비", credit: "대손충당금", hint: "미수금 중 못 받을 것으로 보는 금액" },
+] as const;
+
+export function adjustmentLabel(referenceId: string): string {
+  const type = referenceId.replace(/^adjustment:/, "");
+  return ADJUSTMENT_TYPES.find((t) => t.value === type)?.label ?? type;
+}
 
 export const ACCOUNT_TYPE_LABEL: Record<string, string> = {
   ASSET: "자산",

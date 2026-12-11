@@ -21,6 +21,7 @@ data class TransactionRow(
     val referenceId: String,
     val effectiveAt: OffsetDateTime,
     val recordedAt: OffsetDateTime,
+    val memo: String?,
 )
 
 data class TransactionView(
@@ -30,11 +31,13 @@ data class TransactionView(
     val referenceId: String,
     val effectiveAt: OffsetDateTime,
     val recordedAt: OffsetDateTime,
+    /** 결산 정리 분개의 메모 (없으면 null) */
+    val memo: String?,
     val entries: List<EntryView>,
 ) {
     companion object {
         fun of(row: TransactionRow, entries: List<EntryView>) = TransactionView(
-            row.transactionId, row.eventType, row.eventId, row.referenceId, row.effectiveAt, row.recordedAt, entries,
+            row.transactionId, row.eventType, row.eventId, row.referenceId, row.effectiveAt, row.recordedAt, row.memo, entries,
         )
     }
 }

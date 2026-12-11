@@ -27,6 +27,7 @@ data class PostCommand(
     val referenceId: String,
     val effectiveAt: Instant,
     val input: PostingInput,
+    val memo: String? = null,
 )
 
 /** [created] 가 false 면 같은 (event_type, event_id) 가 이미 기록되어 있어 아무것도 쓰지 않았다. */
@@ -87,6 +88,7 @@ class LedgerCommandService(
                 eventId = command.eventId,
                 referenceId = command.referenceId,
                 effectiveAt = command.effectiveAt,
+                memo = command.memo,
             ),
         )
         val transactionId = transaction.transactionId!!

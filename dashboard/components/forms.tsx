@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
-import { addHistory, addMember, addOrder, chargeMemberDeposit, loadMemberDeposit } from "@/app/actions";
+import { addHistory, addMember, addOrder, chargeMemberDeposit, loadMemberDeposit, recordAdjustment } from "@/app/actions";
+import { ADJUSTMENT_TYPES } from "@/lib/ledger-labels";
 import { feeOf, nextStatuses, PAY_METHOD_LABEL, STATUS_LABEL } from "@/lib/order-rules";
 import type { ActionState, Member, Order, OrderStatus, PayMethod } from "@/lib/types";
 import { won } from "./format";
@@ -231,6 +232,47 @@ export function DepositChargeForm({ memberId, onDone }: { memberId: number; onDo
       <ErrorMessage state={state} />
       <Submit pending={pending} color="bg-nb-lime">
         예치금 충전
+      </Submit>
+    </form>
+  );
+}
+
+/**
+ * 결산 정리 분개 (결산 정리 분개 모달). 종류가 차변·대변 계정을 정한다 (ledger-api ADJUSTING_ENTRY).
+ * requestId 는 원장의 중복 방지 키: 같은 제출을 다시 보내도 한 번만 기록되고, 성공하면 새로 만든다.
+ */
+export function AdjustmentForm({ onDone }: { onDone: (message: string) => void }) {
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [type, setType] = useState<string>(ADJUSTMENT_TYPES[0].value);
+  const selected = ADJUSTMENT_TYPES.find((t) => t.value === type) ?? ADJUSTMENT_TYPES[0];
+  const handleDone = (message: string) => {
+    setRequestId(crypto.randomUUID());
+    onDone(message);
+  };
+  const { state, formAction, pending } = useFormAction(recordAdjustment, handleDone);
+  return (
+    <form action={formAction} className="flex flex-col gap-3">
+      <input type="hidden" name="requestId" value={requestId} />
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="종류" htmlFor="a-type" hint={`${selected.hint}. 차변 ${selected.debit} / 대변 ${selected.credit}`}>
+          <select id="a-type" name="adjustmentType" className="nb-field" value={type} onChange={(e) => setType(e.target.value)}>
+            {ADJUSTMENT_TYPES.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="금액 (원)" htmlFor="a-amount">
+          <input id="a-amount" name="amount" type="number" min={1} step={1} required className="nb-field font-mono" />
+        </Field>
+      </div>
+      <Field label="메모 (선택)" htmlFor="a-memo">
+        <input id="a-memo" name="memo" type="text" maxLength={200} placeholder="예: 12월 PG 수수료 미지급분" className="nb-field" />
+      </Field>
+      <ErrorMessage state={state} />
+      <Submit pending={pending} color="bg-nb-yellow">
+        정리 분개 기록
       </Submit>
     </form>
   );

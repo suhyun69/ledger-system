@@ -58,9 +58,30 @@ export async function getBoardData(): Promise<BoardData> {
   return { members, orders, histories, ledger };
 }
 
-/** 모든 계정의 잔액 (ledger_balances). 시산표의 근거 */
-export function getAccounts() {
-  return call<LedgerAccount[]>("/api/v1/ledger/accounts");
+/** 시산표: 수정 후(adjusted)는 지금 잔액, 수정 전은 결산 정리 분개를 뺀 잔액 */
+export function getTrialBalance(adjusted: boolean) {
+  return call<LedgerAccount[]>(`/api/v1/ledger/trial-balance?adjusted=${adjusted}`);
+}
+
+/** 기록한 결산 정리 분개 (최신순, 최대 100건) */
+export function getAdjustingEntries() {
+  return call<Page<LedgerTransaction>>("/api/v1/ledger/transactions?eventType=ADJUSTING_ENTRY&page=0&size=100");
+}
+
+/** 결산 정리 분개 기록. requestId 가 같으면 ledger 가 한 번만 기록한다 */
+export function postAdjustingEntry(adjustmentType: string, amount: number, memo: string, requestId: string) {
+  return call<LedgerTransaction>("/api/v1/ledger/transactions", {
+    method: "POST",
+    body: JSON.stringify({
+      eventType: "ADJUSTING_ENTRY",
+      eventId: `adjustment:${requestId}`,
+      referenceId: `adjustment:${adjustmentType}`,
+      effectiveAt: new Date().toISOString(),
+      amount,
+      adjustmentType,
+      memo: memo || null,
+    }),
+  });
 }
 
 /** 회원 예치금 계정과 잔액 (ledger_balances). 계정이 아직 없으면 null */

@@ -80,6 +80,8 @@ export type LedgerTransaction = {
   referenceId: string;
   effectiveAt: string;
   recordedAt: string;
+  /** 결산 정리 분개의 메모 */
+  memo: string | null;
   entries: LedgerEntry[];
 };
 

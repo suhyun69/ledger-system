@@ -23,6 +23,10 @@ class LedgerTransaction(
 
     @Column(name = "effective_at", nullable = false, updatable = false)
     val effectiveAt: Instant,
+
+    /** 결산 정리 분개의 메모 */
+    @Column(name = "memo", updatable = false)
+    val memo: String? = null,
 ) {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
