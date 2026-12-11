@@ -1,13 +1,14 @@
-# kotlin-msa (member, order)
+# kotlin-msa (member, order, ledger)
 
-회원 API(`member-api`), 주문 API(`order-api`)와 그 주변 인프라(Gateway, Config Server, Consul, Kafka/Bus, 관측성)로 구성된 Kotlin + Spring Boot 4 MSA 예제입니다.
-설계는 [docs/member-msa-design.md](docs/member-msa-design.md), [docs/order-msa-design.md](docs/order-msa-design.md) 를 참고하세요.
+회원 API(`member-api`), 주문 API(`order-api`), 원장 API(`ledger-api`)와 그 주변 인프라(Gateway, Config Server, Consul, Kafka/Bus, 관측성)로 구성된 Kotlin + Spring Boot 4 MSA 예제입니다.
+설계는 [docs/member-msa-design.md](docs/member-msa-design.md), [docs/order-msa-design.md](docs/order-msa-design.md), [docs/ledger-msa-design.md](docs/ledger-msa-design.md) 를 참고하세요.
 
 ```
 Client ──→ gateway:8080 ──(라우팅만, 인증 없음)──┬─ lb://member-service ─→ member-api ──→ member-db
-                │                                └─ lb://order-service ──→ order-api ───→ order-db
-                │                                                             │ (판매자 확인: Feign + 재시도 + 서킷브레이커)
-                │                                                             └──────→ member-api
+                │                                ├─ lb://order-service ──→ order-api ───→ order-db
+                │                                │                            ├─ (판매자 확인: Feign + 재시도 + 서킷브레이커) → member-api
+                │                                │                            └─ (카드 결제완료 원장 기록: Feign, 커밋 뒤)    → ledger-api
+                │                                └─ lb://ledger-service ─→ ledger-api ──→ ledger-db
                 └──── config-service:8888 (config-repo/) ← 모든 서비스가 설정을 받음
                          └─ Kafka(springCloudBus) 로 설정 갱신 방송
 ```
@@ -16,6 +17,7 @@ Client ──→ gateway:8080 ──(라우팅만, 인증 없음)──┬─ lb
 |---|---|
 | member-api | Spring MVC, CQRS (쓰기 JPA / 읽기 MyBatis), PostgreSQL + Flyway |
 | order-api | Spring MVC, CQRS (쓰기 JPA / 읽기 MyBatis), PostgreSQL + Flyway, 주문·이력 단일 트랜잭션, 수수료 10%, OpenFeign + Resilience4j |
+| ledger-api | Spring MVC, CQRS (쓰기 JPA / 읽기 MyBatis), PostgreSQL + Flyway, 복식부기 원장 (거래·분개 단일 트랜잭션, event 멱등) |
 | gateway | Spring Cloud Gateway (WebFlux), 라우팅·재시도, Swagger UI |
 | config-service | Spring Cloud Config Server (로컬 `native`, 운영 `git` + `/monitor`) + Bus(Kafka) |
 | 관측성 | OpenTelemetry → OTel Collector → Tempo / Loki, Prometheus, Grafana |
@@ -28,27 +30,29 @@ Client ──→ gateway:8080 ──(라우팅만, 인증 없음)──┬─ lb
 ## 실행
 
 ```bash
-make up        # 기본 프로파일 (consul, kafka, member-db, order-db, config-service, member-api, order-api, gateway)
+make up        # 기본 프로파일 (consul, kafka, member-db, order-db, ledger-db, config-service, member-api, order-api, ledger-api, gateway)
 make up-obs    # + 관측성 (otel-collector, tempo, loki, prometheus, grafana)
 make ps
 make logs s=member-api
 make db        # psql (member-db)
 make db-order  # psql (order-db)
+make db-ledger # psql (ledger-db)
 make refresh   # POST /actuator/busrefresh (make refresh s=member-service 로 대상 지정)
 make down      # 중지
 make clean     # 중지 + 볼륨 삭제
 ```
 
-`make up` 은 config-service, member-api, order-api, gateway 의 `/actuator/health` 가 `UP` 이 되고 Consul 에서 `member-service`, `order-service` 가 passing 이 될 때까지 기다립니다.
+`make up` 은 config-service, member-api, order-api, ledger-api, gateway 의 `/actuator/health` 가 `UP` 이 되고 Consul 에서 `member-service`, `order-service`, `ledger-service` 가 passing 이 될 때까지 기다립니다.
 
 ### 테스트
 
-각 서비스는 독립된 Gradle 프로젝트입니다. member-api, order-api 테스트는 Testcontainers(PostgreSQL)를 쓰므로 Docker 가 필요합니다.
+각 서비스는 독립된 Gradle 프로젝트입니다. member-api, order-api, ledger-api 테스트는 Testcontainers(PostgreSQL)를 쓰므로 Docker 가 필요합니다.
 
 ```bash
 (cd config-service && ./gradlew test)
 (cd member-api && ./gradlew test)
 (cd order-api && ./gradlew test)
+(cd ledger-api && ./gradlew test)
 (cd gateway && ./gradlew test)
 ```
 
@@ -72,11 +76,13 @@ make up
 | dashboard | 3001 | `npm run dev` (compose 밖에서 실행) |
 | member-api | 8081 | 로컬 디버깅용. 운영에서는 외부 노출 금지 |
 | order-api | 8082 | 로컬 디버깅용. 운영에서는 외부 노출 금지 |
+| ledger-api | 8083 | 로컬 디버깅용. 운영에서는 외부 노출 금지 |
 | config-service | 8888 | `curl localhost:8888/member-service/dev` |
 | consul | 8500 | UI `http://localhost:8500` |
 | kafka | 9094 | Bus 전용 |
 | member-db | 5433 | DB/계정/비번 `member` |
 | order-db | 5434 | DB/계정/비번 `order` |
+| ledger-db | 5435 | DB/계정/비번 `ledger` |
 | otel-collector | 4317, 4318 | observability 프로파일 |
 | tempo | 3200 | observability 프로파일 |
 | loki | 3100 | observability 프로파일 |
@@ -100,6 +106,10 @@ make up
 | GET | `/api/v1/orders/{orderNo}/histories` | 주문 당사자 | 주문 변경 이력 |
 | GET | `/api/v1/admin/orders?status=PAID` | - | 주문 목록 |
 | GET | `/api/v1/admin/orders/histories` | - | 전체 주문 변경 이력 (최신순) |
+| POST | `/api/v1/ledger/transactions` | - | 원장 기록 `{"eventType","eventId","referenceId","effectiveAt","amount"}` → 처음 `201`, 같은 이벤트 `200` |
+| GET | `/api/v1/ledger/transactions?referenceId=order:1` | - | 원장 거래 목록 (분개 포함, 최신순) |
+| GET | `/api/v1/ledger/transactions/{transactionId}` | - | 원장 거래 단건 |
+| GET | `/api/v1/ledger/accounts` | - | 계정별 차변·대변 합과 잔액 |
 
 `X-Member-Id` 가 필요한 API 에 헤더가 없으면 `400` 입니다.
 
@@ -124,6 +134,19 @@ curl -s 'localhost:8080/api/v1/admin/members?page=0&size=20'
 - 주문 생성·상태 변경은 `orders` 와 `order_histories` 를 하나의 트랜잭션으로 기록합니다.
 - 주문 생성 시 판매자를 member-api 에서 확인합니다(Feign, 최대 3회 시도, 서킷브레이커). member-api 장애면 생성만 `503` 이고 조회·상태 변경은 계속 동작합니다.
 
+### 원장
+
+- 카드(`CARD`) 주문이 결제완료(`PAID`)되면, 이력 커밋 뒤 order-api 가 ledger-api 에 원장 기록을 요청합니다.
+  - `event_type=CREDIT_CARD_PAYMENT_COMPLETED`, `event_id=order_history:{이력 id}`, `reference_id=order:{주문 번호}`, `effective_at`=결제완료 이력 시각, `amount`=결제 총액(`totalAmount`)
+  - 분개: `1111 카드 매출채권` 차변 / `2100 판매 예수금` 대변, 같은 금액. 거래 1건과 분개 2건은 하나의 트랜잭션입니다.
+- `(event_type, event_id)` 가 유니크라 같은 이벤트를 다시 보내도 한 번만 기록됩니다(재시도·재전송 안전).
+- ledger-api 장애여도 주문 상태 변경은 성공(`200`)합니다. 실패는 order-api 의 WARN 로그(`ledger post failed`)와 `order_ledger_post_total{result="failure"}` 로 남으니, 로그의 값으로 같은 요청을 다시 보내면 됩니다.
+
+```bash
+curl -s 'localhost:8080/api/v1/ledger/transactions?referenceId=order:1'
+curl -s localhost:8080/api/v1/ledger/accounts
+```
+
 ```bash
 # 회원 1(구매자)이 판매자 SELLER_ID 에게 10,000원 주문
 curl -s -X POST localhost:8080/api/v1/orders -H 'X-Member-Id: 1' \
@@ -145,7 +168,7 @@ curl -s localhost:8080/api/v1/orders/1/histories -H 'X-Member-Id: 1'
 
 - 각 서비스의 `application.yml` 에는 이름과 Config Server 주소만 있고, 나머지는 모두 [`config-repo/`](config-repo) 에 있습니다.
 - 로컬은 config-service 가 `native` 프로파일로 `./config-repo` 를 읽습니다(읽기 전용 마운트).
-- Bus 로 재시작 없이 바뀌는 것: gateway 라우트, `logging.level.*`, 샘플링 비율. 바뀌지 않는 것: DataSource, `server.port`, OTLP·Kafka·Consul 접속 정보, order-api 의 Feign 타임아웃·재시도(`member-client.*`)·서킷브레이커(`resilience4j.*`) 설정.
+- Bus 로 재시작 없이 바뀌는 것: gateway 라우트, `logging.level.*`, 샘플링 비율. 바뀌지 않는 것: DataSource, `server.port`, OTLP·Kafka·Consul 접속 정보, order-api 의 Feign 타임아웃·재시도(`member-client.*`, `ledger-client.*`)·서킷브레이커(`resilience4j.*`) 설정.
 
 ## 관측성 (`make up-obs`)
 
@@ -153,7 +176,7 @@ curl -s localhost:8080/api/v1/orders/1/histories -H 'X-Member-Id: 1'
 - Explore → Tempo: gateway-service → member-service → SQL span 이 하나의 트레이스로 이어짐. 주문 생성은 gateway-service → order-service → member-service. Service Graph 도 제공
 - Explore → Loki: `{service_name="member-service"}`. 로그의 `trace_id` 로 Tempo 트레이스 이동
 - Prometheus `http://localhost:9090/targets`: `spring` job (Consul SD)
-- 커스텀 메트릭: `member_joined_total`, `order_created_total{pay_method}`, `order_status_changed_total{to}`, `order_fee_won_sum`, `member_client_retry_total`, `resilience4j_circuitbreaker_*{name="member-service"}`
+- 커스텀 메트릭: `member_joined_total`, `order_created_total{pay_method}`, `order_status_changed_total{to}`, `order_fee_won_sum`, `member_client_retry_total`, `ledger_client_retry_total`, `order_ledger_post_total{result}`, `ledger_transaction_posted_total{event_type}`, `ledger_transaction_duplicate_total`, `resilience4j_circuitbreaker_*{name="member-service"|"ledger-service"}`
 
 ## 운영 전환 (git + webhook)
 

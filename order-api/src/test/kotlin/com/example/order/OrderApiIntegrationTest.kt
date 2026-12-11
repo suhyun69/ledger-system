@@ -227,4 +227,58 @@ class OrderApiIntegrationTest(
             jsonPath("$.components.schemas.CreateOrderRequest.properties.totalAmount") { exists() }
         }
     }
+
+    context("신용카드 결제완료 → ledger-api 원장 기록") {
+        test("카드 주문이 PAID 가 되면 결제완료 이력 id·주문 번호·결제 총액으로 한 번 요청한다") {
+            val orderNo = createdOrderNo()
+            change(orderNo, buyer, "PAID").andExpect { status { isOk() } }
+
+            val history = jdbcTemplate.queryForMap(
+                "SELECT id, created_at FROM order_histories WHERE order_no = ? AND to_status = 'PAID'", orderNo,
+            )
+            val sent = stub.ledgerRequests().map { jsonMapper.readTree(it) }
+            sent.size shouldBe 1
+            sent[0]["eventType"].asString() shouldBe "CREDIT_CARD_PAYMENT_COMPLETED"
+            sent[0]["eventId"].asString() shouldBe "order_history:${history["id"]}"
+            sent[0]["referenceId"].asString() shouldBe "order:$orderNo"
+            sent[0]["amount"].asLong() shouldBe 10_000 // 수수료를 포함한 결제 총액
+            java.time.OffsetDateTime.parse(sent[0]["effectiveAt"].asString()).toLocalDateTime() shouldBe
+                (history["created_at"] as java.sql.Timestamp).toLocalDateTime()
+        }
+
+        test("카드가 아닌 결제수단, PAID 가 아닌 상태 변경은 요청하지 않는다") {
+            val body = mockMvc.post("/api/v1/orders") {
+                header(MEMBER_ID_HEADER, buyer)
+                contentType = MediaType.APPLICATION_JSON
+                content = """{"sellerId":$seller,"payMethod":"BANK_TRANSFER","totalAmount":10000}"""
+            }.andReturn().response.contentAsString
+            val transferOrder = jsonMapper.readTree(body)["orderNo"].asLong()
+            change(transferOrder, buyer, "PAID").andExpect { status { isOk() } }
+
+            val cardOrder = createdOrderNo()
+            change(cardOrder, buyer, "CANCELLED").andExpect { status { isOk() } }
+
+            stub.ledgerRequests().size shouldBe 0
+        }
+
+        test("ledger-api 가 503 이면 재시도하고, 그래도 실패해도 상태 변경은 200 으로 커밋된다") {
+            stub.respondLedger(json(503, "{}"))
+            val orderNo = createdOrderNo()
+
+            change(orderNo, buyer, "PAID").andExpect {
+                status { isOk() }
+                jsonPath("$.status") { value("PAID") }
+            }
+
+            stub.ledgerRequests().size shouldBe 3 // max-attempts
+            jdbcTemplate.queryForObject("SELECT status FROM orders WHERE no = ?", String::class.java, orderNo) shouldBe "PAID"
+            countRows("order_histories", "order_no", orderNo) shouldBe 2
+        }
+
+        test("ledger-api 가 400 이면 재시도하지 않는다") {
+            stub.respondLedger(json(400, "{}"))
+            change(createdOrderNo(), buyer, "PAID").andExpect { status { isOk() } }
+            stub.ledgerRequests().size shouldBe 1
+        }
+    }
 })

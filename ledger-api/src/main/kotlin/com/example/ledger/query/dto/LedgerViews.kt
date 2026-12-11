@@ -1,0 +1,53 @@
+package com.example.ledger.query.dto
+
+import com.example.ledger.command.domain.Direction
+import java.time.OffsetDateTime
+
+data class EntryView(
+    val entryId: Long,
+    val transactionId: Long,
+    val accountId: Long,
+    val accountCode: String,
+    val accountName: String,
+    val direction: Direction,
+    val amount: Long,
+    val createdAt: OffsetDateTime,
+)
+
+data class TransactionRow(
+    val transactionId: Long,
+    val eventType: String,
+    val eventId: String,
+    val referenceId: String,
+    val effectiveAt: OffsetDateTime,
+    val recordedAt: OffsetDateTime,
+)
+
+data class TransactionView(
+    val transactionId: Long,
+    val eventType: String,
+    val eventId: String,
+    val referenceId: String,
+    val effectiveAt: OffsetDateTime,
+    val recordedAt: OffsetDateTime,
+    val entries: List<EntryView>,
+) {
+    companion object {
+        fun of(row: TransactionRow, entries: List<EntryView>) = TransactionView(
+            row.transactionId, row.eventType, row.eventId, row.referenceId, row.effectiveAt, row.recordedAt, entries,
+        )
+    }
+}
+
+/** 계정 잔액. balance 는 계정의 정상 잔액 방향 기준 (DEBIT 계정 = 차변 - 대변, CREDIT 계정 = 대변 - 차변). */
+data class AccountBalanceView(
+    val accountId: Long,
+    val accountCode: String,
+    val accountName: String,
+    val accountType: String,
+    val normalBalance: Direction,
+    val currency: String,
+    val debitTotal: Long,
+    val creditTotal: Long,
+    val balance: Long,
+)

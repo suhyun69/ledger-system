@@ -1,0 +1,38 @@
+package com.example.ledger.query.application
+
+import com.example.ledger.common.exception.TransactionNotFoundException
+import com.example.ledger.query.dto.AccountBalanceView
+import com.example.ledger.query.dto.PageResponse
+import com.example.ledger.query.dto.TransactionView
+import com.example.ledger.query.mapper.LedgerQueryMapper
+import org.springframework.stereotype.Service
+
+/** 원장 읽기 (MyBatis). */
+@Service
+class LedgerQueryService(private val mapper: LedgerQueryMapper) {
+
+    fun getTransaction(transactionId: Long): TransactionView {
+        val row = mapper.findTransaction(transactionId) ?: throw TransactionNotFoundException(transactionId)
+        return TransactionView.of(row, mapper.findEntries(listOf(transactionId)))
+    }
+
+    fun getTransactions(referenceId: String?, page: Int, size: Int): PageResponse<TransactionView> {
+        val safePage = page.coerceAtLeast(0)
+        val safeSize = size.coerceIn(1, MAX_PAGE_SIZE)
+        val reference = referenceId?.takeIf { it.isNotBlank() }
+        val rows = mapper.findTransactions(reference, safeSize, safePage.toLong() * safeSize)
+        val entries = if (rows.isEmpty()) emptyMap() else mapper.findEntries(rows.map { it.transactionId }).groupBy { it.transactionId }
+        return PageResponse(
+            content = rows.map { TransactionView.of(it, entries[it.transactionId].orEmpty()) },
+            page = safePage,
+            size = safeSize,
+            totalElements = mapper.countTransactions(reference),
+        )
+    }
+
+    fun getAccountBalances(): List<AccountBalanceView> = mapper.findAccountBalances()
+
+    companion object {
+        const val MAX_PAGE_SIZE = 100
+    }
+}

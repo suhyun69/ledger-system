@@ -1,9 +1,21 @@
+import { amountOf, eventLabel } from "@/lib/ledger-labels";
 import { PAY_METHOD_LABEL } from "@/lib/order-rules";
-import type { Member, Order, OrderHistory } from "@/lib/types";
+import type { LedgerEntry, LedgerTransaction, Member, Order, OrderHistory } from "@/lib/types";
+import { DirectionBadge } from "./DirectionBadge";
 import { shortTime, won } from "./format";
 import { StatusBadge } from "./StatusBadge";
 
-function Card({ children, accent, label, onOpen }: { children: React.ReactNode; accent: string; label: string; onOpen: () => void }) {
+function Card({
+  children,
+  accent,
+  label,
+  onOpen,
+}: {
+  children: React.ReactNode;
+  accent: string;
+  label: string;
+  onOpen: () => void;
+}) {
   return (
     <li>
       <button
@@ -38,14 +50,25 @@ export function MemberCard({ member, onOpen }: { member: Member; onOpen: () => v
   );
 }
 
-export function OrderCard({ order, emailOf, onOpen }: { order: Order; emailOf: (id: number) => string; onOpen: () => void }) {
+export function OrderCard({
+  order,
+  emailOf,
+  onOpen,
+}: {
+  order: Order;
+  emailOf: (id: number) => string;
+  onOpen: () => void;
+}) {
   return (
     <Card accent="bg-nb-pink" label={`주문 #${order.no}`} onOpen={onOpen}>
       <div className="flex items-center justify-between gap-2">
         <Id>#{order.no}</Id>
         <StatusBadge status={order.status} />
       </div>
-      <p className="mt-1 truncate text-sm font-semibold" title={`${emailOf(order.buyerId)} → ${emailOf(order.sellerId)}`}>
+      <p
+        className="mt-1 truncate text-sm font-semibold"
+        title={`${emailOf(order.buyerId)} → ${emailOf(order.sellerId)}`}
+      >
         {emailOf(order.buyerId)} <span aria-label="에서">→</span> {emailOf(order.sellerId)}
       </p>
       <div className="mt-2 flex items-end justify-between gap-2">
@@ -91,6 +114,47 @@ export function HistoryCard({
       </div>
       <p className="mt-2 truncate text-sm font-semibold">by {emailOf(history.changedBy)}</p>
       {history.reason && <p className="mt-1 truncate text-sm text-nb-ink/70">“{history.reason}”</p>}
+    </Card>
+  );
+}
+
+export function TransactionCard({ tx, onOpen }: { tx: LedgerTransaction; onOpen: () => void }) {
+  return (
+    <Card accent="bg-nb-violet" label={`원장 거래 #${tx.transactionId}`} onOpen={onOpen}>
+      <div className="flex items-center justify-between gap-2">
+        <Id>#{tx.transactionId}</Id>
+        <span className="font-mono text-xs text-nb-ink/60">{shortTime(tx.effectiveAt)}</span>
+      </div>
+      <p className="mt-1 truncate font-bold" title={tx.eventType}>
+        {eventLabel(tx.eventType)}
+      </p>
+      <p className="mt-1 truncate font-mono text-xs text-nb-ink/70" title={`${tx.referenceId} · ${tx.eventId}`}>
+        {tx.referenceId} · {tx.eventId}
+      </p>
+      <div className="mt-2 flex items-end justify-between gap-2">
+        <p className="font-display text-xl leading-none">{won(amountOf(tx))}</p>
+        <span className="shrink-0 border-2 border-nb-ink bg-nb-bg px-1.5 text-[11px] font-bold whitespace-nowrap">
+          분개 {tx.entries.length}
+        </span>
+      </div>
+    </Card>
+  );
+}
+
+export function EntryCard({ entry, onOpen }: { entry: LedgerEntry; onOpen: () => void }) {
+  return (
+    <Card accent="bg-nb-orange" label={`분개 #${entry.entryId}`} onOpen={onOpen}>
+      <div className="flex items-center justify-between gap-2">
+        <Id>#{entry.entryId}</Id>
+        <span className="font-mono text-xs text-nb-ink/60">거래 #{entry.transactionId}</span>
+      </div>
+      <p className="mt-1 truncate font-bold" title={entry.accountName}>
+        {entry.accountName}
+      </p>
+      <div className="mt-2 flex items-end justify-between gap-2">
+        <p className="font-display text-xl leading-none">{won(entry.amount)}</p>
+        <DirectionBadge direction={entry.direction} />
+      </div>
     </Card>
   );
 }

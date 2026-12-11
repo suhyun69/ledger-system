@@ -1,0 +1,80 @@
+# ledger-api 설계
+
+복식부기 원장 서비스. 다른 서비스의 업무 이벤트(예: 신용카드 결제완료)를 받아 **거래(ledger_transactions) 1건 + 분개(ledger_entries) 여러 건**을 하나의 트랜잭션으로 기록한다.
+member-api, order-api 와 같은 구조다 (Spring MVC, CQRS: 쓰기 JPA / 읽기 MyBatis, PostgreSQL + Flyway, Config Server, Consul, 관측성).
+
+## 1. 흐름: 신용카드 결제완료
+
+```
+구매자 ─ POST /api/v1/orders/{no}/status {"status":"PAID"} ─→ order-api
+  order-api  [트랜잭션] orders.status=PAID, order_histories INSERT (id=19), OrderPaidEvent 발행
+             [커밋 뒤, 같은 스레드] LedgerPostingListener: payMethod == CARD 일 때만
+               POST lb://ledger-service/api/v1/ledger/transactions
+               {"eventType":"CREDIT_CARD_PAYMENT_COMPLETED","eventId":"order_history:19",
+                "referenceId":"order:8","effectiveAt":<이력 created_at>,"amount":<totalAmount>}
+  ledger-api [트랜잭션] ledger_transactions 1건 + ledger_entries 2건
+               1111 카드 매출채권  DEBIT  25,000
+               2100 판매 예수금    CREDIT 25,000
+```
+
+| 필드 | 값 |
+|---|---|
+| event_type | `CREDIT_CARD_PAYMENT_COMPLETED` |
+| event_id | `order_history:{order_histories.id}` (결제완료 이력) |
+| reference_id | `order:{orders.no}` |
+| effective_at | 결제완료 이력 INSERT 시각 (`order_histories.created_at`) |
+| recorded_at | ledger 가 기록한 시각, DB `NOW()` |
+| amount | 결제 총액 `totalAmount` (= `orders.amount + fee`, 구매자가 카드로 낸 금액) |
+
+계정과 차변·대변은 **ledger 가 정한다** (`LedgerEventType` 의 분개 규칙). 호출하는 서비스는 이벤트와 금액만 보낸다.
+새 이벤트를 추가할 때는 `LedgerEventType` 에 규칙을 하나 더하면 되고, 모든 규칙은 차변 합 = 대변 합이어야 한다(기록 전에 검사).
+
+## 2. 스키마 (`V1__create_ledger.sql`)
+
+- `ledger_accounts`: 계정과목. `account_code` 유니크, `account_type`(ASSET/LIABILITY/REVENUE/EXPENSE/EQUITY), `normal_balance`(DEBIT/CREDIT), `currency`(기본 KRW).
+  마이그레이션에서 `1111 카드 매출채권(ASSET, DEBIT)`, `2100 판매 예수금(LIABILITY, CREDIT)` 을 넣는다. 분개 규칙은 `account_code` 로 계정을 찾는다.
+- `ledger_transactions`: `UNIQUE (event_type, event_id)`. `reference_id` 조회용 인덱스 추가.
+- `ledger_entries`: `amount > 0`, `direction IN ('DEBIT','CREDIT')`, 거래·계정 FK.
+- 세 테이블 모두 INSERT 만 한다. 정정은 반대 분개를 새 거래로 기록하는 방식이다 (아직 해당 이벤트 없음).
+
+## 3. 멱등성
+
+- 기록 전에 `(event_type, event_id)` 로 찾고, 있으면 쓰지 않고 기존 거래를 돌려준다 → `200`.
+- 동시에 같은 이벤트가 들어오면 하나는 유니크 제약에 걸린다(`DataIntegrityViolationException`). 롤백 후 기존 거래를 다시 찾아 `200` 으로 돌려준다.
+- 그래서 order-api 의 재시도, 응답 유실 후 재전송, 수동 재전송이 모두 안전하다 (테스트: 같은 이벤트 동시 10회 → 201 한 번, 200 아홉 번, 거래 1건, 분개 2건).
+
+## 4. order-api 연동과 실패 처리
+
+- 결정: **ledger 기록이 실패해도 주문 상태 변경은 성공**한다. 원장 장애가 결제완료 처리를 막지 않게 하기 위해서다.
+- `OrderCommandService.changeStatus` 가 PAID 로 바꿀 때 `OrderPaidEvent` 를 발행하고, `@TransactionalEventListener`(AFTER_COMMIT) 인 `LedgerPostingListener` 가 받는다.
+  롤백된 결제완료는 원장에 가지 않는다.
+- Feign `LedgerClient`: 서킷브레이커(`ledger-service`) → Retryer(최대 3회, 502·503·504·연결 실패·타임아웃만) → LoadBalancer(Consul). 4xx 는 재시도하지 않는다.
+  최악 지연은 member 호출과 같은 약 4.15s 이고, 서킷이 열리면 바로 실패한다.
+- 실패는 WARN 로그 `ledger post failed (...): eventId=..., referenceId=..., amount=...` 와 `order_ledger_post_total{result="failure"}` 로 남는다.
+  로그의 값으로 같은 요청을 다시 보내면 한 번만 기록된다.
+- 한계: 커밋과 호출 사이에 order-api 가 죽거나 재시도가 모두 실패하면 원장이 빠진다. 자동 복구가 필요하면 outbox(이력과 같은 트랜잭션에 기록) + 재전송 작업이나 Kafka 로 바꾼다.
+
+## 5. API
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| POST | `/api/v1/ledger/transactions` | 원장 기록. 처음 `201`, 같은 이벤트 `200`, 모르는 eventType·검증 실패 `400`. 응답은 분개 포함 거래 |
+| GET | `/api/v1/ledger/transactions?referenceId=&page=&size=` | 거래 목록 (분개 포함, 최신순, size 최대 100) |
+| GET | `/api/v1/ledger/transactions/{transactionId}` | 거래 단건, 없으면 `404` |
+| GET | `/api/v1/ledger/accounts` | 계정별 차변 합, 대변 합, 잔액 (정상 잔액 방향 기준) |
+
+gateway 는 `/api/v1/ledger/**` 를 `lb://ledger-service` 로 보내고, Swagger UI 에 `ledger` 정의(`/ledger/v3/api-docs`)를 추가했다.
+인증은 없다 (member·order 와 같음). 원장 기록 API 도 gateway 로 열려 있으니 운영에서는 내부 호출만 허용하도록 막아야 한다.
+
+## 6. 인프라·설정
+
+- compose: `ledger-db`(5435, DB/계정/비번 `ledger`), `ledger-api`(8083). `make db-ledger`, `make wait` 에 ledger 추가.
+- config-repo: `ledger-service.yml`, `ledger-service-prod.yml`. order-service.yml 에 `ledger-client.retry.*`, Feign `ledger-service` 타임아웃, 서킷 `ledger-service` 추가.
+- 메트릭: `ledger_transaction_posted_total{event_type}`, `ledger_posted_amount_won_total{event_type}`, `ledger_transaction_duplicate_total{event_type}`,
+  order-api 의 `order_ledger_post_total{result}`, `ledger_client_retry_total`.
+
+## 7. 테스트
+
+- ledger-api (10): 분개 규칙 균형, 201 + 분개 2건·effective_at·recorded_at, 재전송 200, 동시 10회, 400(모르는 eventType, 금액 0, 필수값), referenceId 조회·404, 계정 잔액.
+- order-api (+5): 결제완료 이벤트 발행(단위), 카드 PAID 시 요청 본문, 카드 아닌 결제·PAID 아닌 변경은 요청 없음, ledger 503 → 3회 시도 후에도 200 커밋, ledger 400 → 재시도 없음.
+- gateway (+1): `/api/v1/ledger/**` 라우팅.

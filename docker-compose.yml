@@ -62,6 +62,22 @@ services:
       timeout: 3s
       retries: 30
 
+  ledger-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ledger
+      POSTGRES_USER: ledger
+      POSTGRES_PASSWORD: ledger
+    ports:
+      - "5435:5432"
+    volumes:
+      - ledger-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ledger", "-d", "ledger"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
   order-db:
     image: postgres:17-alpine
     environment:
@@ -154,6 +170,32 @@ services:
       <<: *spring-healthcheck
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
 
+  ledger-api:
+    build: ./ledger-api
+    depends_on:
+      ledger-db:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+      config-service:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      CONFIG_SERVER_URI: http://config-service:8888
+      DB_URL: jdbc:postgresql://ledger-db:5432/ledger
+      DB_USERNAME: ledger
+      DB_PASSWORD: ledger
+      CONSUL_HOST: consul
+      KAFKA_BROKERS: kafka:9092
+      OTLP_ENDPOINT: http://otel-collector:4318
+    ports:
+      - "8083:8080"   # 로컬 디버깅용
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+
   gateway:
     build: ./gateway
     depends_on:
@@ -166,6 +208,8 @@ services:
       member-api:
         condition: service_started
       order-api:
+        condition: service_started
+      ledger-api:
         condition: service_started
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
@@ -250,6 +294,7 @@ services:
 volumes:
   member-db-data:
   order-db-data:
+  ledger-db-data:
   tempo-data:
   loki-data:
   prometheus-data:

@@ -10,7 +10,7 @@ import org.springframework.test.context.DynamicPropertyRegistrar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** member-service(및 order-service) 역할을 하는 MockWebServer. 메서드+경로별 응답을 정하고 받은 요청을 기록한다. */
+/** member-service(및 order-service, ledger-service) 역할을 하는 MockWebServer. 메서드+경로별 응답을 정하고 받은 요청을 기록한다. */
 class MemberServiceStub : AutoCloseable {
     val server = MockWebServer()
     private val responses = ConcurrentHashMap<String, () -> MockResponse>()
@@ -59,6 +59,9 @@ class MemberServiceStubConfig {
         }
         // order-service 도 같은 stub 으로 보낸다 (라우팅만 확인하므로 경로로 구분하면 충분하다)
         registry.add("spring.cloud.discovery.client.simple.instances.order-service[0].uri") {
+            "http://localhost:${stub.server.port}"
+        }
+        registry.add("spring.cloud.discovery.client.simple.instances.ledger-service[0].uri") {
             "http://localhost:${stub.server.port}"
         }
     }

@@ -19,6 +19,9 @@ spring:
           member-service:
             connect-timeout: 300
             read-timeout: 300
+          ledger-service:
+            connect-timeout: 300
+            read-timeout: 300
     circuitbreaker:
       resilience4j:
         disable-time-limiter: true
@@ -42,6 +45,12 @@ member-client:
     max-period: 20ms
     max-attempts: 3
 
+ledger-client:
+  retry:
+    period: 10ms
+    max-period: 20ms
+    max-attempts: 3
+
 resilience4j:
   circuitbreaker:
     instances:
@@ -55,6 +64,14 @@ resilience4j:
         automatic-transition-from-open-to-half-open-enabled: true
         ignore-exceptions:
           - com.example.order.client.member.MemberNotFoundException
+      ledger-service:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 4
+        minimum-number-of-calls: 2
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 1s
+        permitted-number-of-calls-in-half-open-state: 1
+        automatic-transition-from-open-to-half-open-enabled: true
 
 management:
   health:

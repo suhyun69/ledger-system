@@ -1,15 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import { amountOf, eventLabel, idOf } from "@/lib/ledger-labels";
 import { PAY_METHOD_LABEL } from "@/lib/order-rules";
-import type { Member, Order, OrderHistory } from "@/lib/types";
+import type { LedgerEntry, LedgerTransaction, Member, Order, OrderHistory } from "@/lib/types";
+import { DirectionBadge } from "./DirectionBadge";
 import { won } from "./format";
 import { HistoryForm } from "./forms";
 import { StatusBadge } from "./StatusBadge";
 
 // 카드 클릭 시 상세 모달 본문. 보드가 이미 받은 데이터만으로 그린다 (추가 호출 없음).
 
-/** "2026-12-11T01:18:22.123456" → "2026-12-11 01:18:22" */
+/** "2026-12-11T01:18:22.123456" 또는 "...Z" → "2026-12-11 01:18:22" (서버 시각 그대로, 모두 UTC) */
 function fullTime(value: string): string {
   const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(value);
   return m ? `${m[1]} ${m[2]}` : value;
@@ -152,13 +154,24 @@ export function OrderDetail({
   emailOf,
   onStatusChanged,
   onOpenHistory,
+  transactions,
+  onOpenTransaction,
+  onOpenEntry,
 }: {
   order: Order;
   histories: OrderHistory[];
   emailOf: (id: number) => string;
   onStatusChanged: (message: string) => void;
   onOpenHistory: (id: number) => void;
+  transactions: LedgerTransaction[];
+  onOpenTransaction: (id: number) => void;
+  onOpenEntry: (id: number) => void;
 }) {
+  // reference_id 가 order:{이 주문 번호} 인 원장 거래들의 분개 전부
+  const entries = transactions
+    .filter((t) => idOf(t.referenceId, "order") === order.no)
+    .flatMap((t) => t.entries)
+    .sort((a, b) => a.entryId - b.entryId);
   const timeline = histories.filter((h) => h.orderNo === order.no).sort((a, b) => a.id - b.id);
   // 토스트는 모달 배경 아래에 깔리므로 모달 안에도 결과를 보여준다
   const [notice, setNotice] = useState<string | null>(null);
@@ -222,6 +235,225 @@ export function OrderDetail({
       ) : (
         <Empty>보드에 불러온 이력이 없어요.</Empty>
       )}
+      <SectionTitle>분개 ({entries.length})</SectionTitle>
+      {entries.length ? (
+        <EntriesTable entries={entries} onOpenEntry={onOpenEntry} onOpenTransaction={onOpenTransaction} />
+      ) : (
+        <Empty>분개가 없어요. 카드 결제완료 시 기록돼요.</Empty>
+      )}
+    </div>
+  );
+}
+
+/** 분개 표 (차변·대변 열 + 합계). onOpenTransaction 을 주면 원장 거래 열을 붙인다. */
+function EntriesTable({
+  entries,
+  onOpenEntry,
+  onOpenTransaction,
+}: {
+  entries: LedgerEntry[];
+  onOpenEntry: (id: number) => void;
+  onOpenTransaction?: (id: number) => void;
+}) {
+  const sum = (d: LedgerEntry["direction"]) =>
+    entries.filter((e) => e.direction === d).reduce((total, e) => total + e.amount, 0);
+  const debit = sum("DEBIT");
+  const credit = sum("CREDIT");
+  const link = "cursor-pointer text-left font-semibold underline decoration-2 underline-offset-2";
+  return (
+    <table className="w-full border-[3px] border-nb-ink text-sm [&_td]:px-2 [&_th]:px-2 [&_th]:whitespace-nowrap">
+      <thead className="bg-nb-bg">
+        <tr className="border-b-[3px] border-nb-ink text-left">
+          <th scope="col" className="py-2">
+            분개
+          </th>
+          {onOpenTransaction && (
+            <th scope="col" className="py-2">
+              원장 거래
+            </th>
+          )}
+          <th scope="col" className="py-2">
+            계정
+          </th>
+          <th scope="col" className="py-2 text-right">
+            차변
+          </th>
+          <th scope="col" className="py-2 text-right">
+            대변
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {entries.map((e) => (
+          <tr key={e.entryId} className="border-b-2 border-nb-ink">
+            <td className="py-1.5">
+              <button
+                type="button"
+                onClick={() => onOpenEntry(e.entryId)}
+                aria-label={`분개 #${e.entryId} 상세 보기`}
+                className={`${link} font-mono`}
+              >
+                #{e.entryId}
+              </button>
+            </td>
+            {onOpenTransaction && (
+              <td className="py-1.5">
+                <button
+                  type="button"
+                  onClick={() => onOpenTransaction(e.transactionId)}
+                  aria-label={`원장 거래 #${e.transactionId} 상세 보기`}
+                  className={`${link} font-mono`}
+                >
+                  #{e.transactionId}
+                </button>
+              </td>
+            )}
+            <td className="py-1.5 font-semibold">{e.accountName}</td>
+            <td className="py-1.5 text-right font-mono whitespace-nowrap">
+              {e.direction === "DEBIT" ? won(e.amount) : ""}
+            </td>
+            <td className="py-1.5 text-right font-mono whitespace-nowrap">
+              {e.direction === "CREDIT" ? won(e.amount) : ""}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+      <tfoot className="bg-nb-bg font-bold">
+        <tr>
+          <th scope="row" colSpan={onOpenTransaction ? 3 : 2} className="py-2 text-left">
+            합계 {debit === credit ? "(균형)" : "(불균형)"}
+          </th>
+          <td className="py-2 text-right font-mono whitespace-nowrap">{won(debit)}</td>
+          <td className="py-2 text-right font-mono whitespace-nowrap">{won(credit)}</td>
+        </tr>
+      </tfoot>
+    </table>
+  );
+}
+
+function TransactionLine({ tx, onOpen }: { tx: LedgerTransaction; onOpen: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="nb-press flex w-full items-center gap-2 bg-nb-paper px-3 py-2 text-left text-sm"
+      >
+        <span className="font-mono font-bold">#{tx.transactionId}</span>
+        <span className="font-bold">{eventLabel(tx.eventType)}</span>
+        <span className="ml-auto font-bold">{won(amountOf(tx))}</span>
+      </button>
+    </li>
+  );
+}
+
+export function TransactionDetail({
+  tx,
+  order,
+  history,
+  onOpenOrder,
+  onOpenHistory,
+  onOpenEntry,
+}: {
+  tx: LedgerTransaction;
+  order: Order | undefined;
+  history: OrderHistory | undefined;
+  onOpenOrder: (no: number) => void;
+  onOpenHistory: (id: number) => void;
+  onOpenEntry: (id: number) => void;
+}) {
+  return (
+    <div>
+      <Rows>
+        <Row label="transaction_id" mono>
+          {tx.transactionId}
+        </Row>
+        <Row label="event_type">
+          {eventLabel(tx.eventType)} <span className="font-mono text-xs">{tx.eventType}</span>
+        </Row>
+        <Row label="event_id" mono>
+          {tx.eventId}
+        </Row>
+        <Row label="reference_id" mono>
+          {tx.referenceId}
+        </Row>
+        <Row label="effective_at" mono>
+          {fullTime(tx.effectiveAt)}
+        </Row>
+        <Row label="recorded_at" mono>
+          {fullTime(tx.recordedAt)}
+        </Row>
+      </Rows>
+
+      <SectionTitle>분개 ({tx.entries.length})</SectionTitle>
+      <EntriesTable entries={tx.entries} onOpenEntry={onOpenEntry} />
+
+      <SectionTitle>근거</SectionTitle>
+      <ul className="flex flex-col gap-2">
+        {order ? (
+          <OrderLine order={order} onOpen={() => onOpenOrder(order.no)} />
+        ) : (
+          <li>
+            <Empty>{tx.referenceId} 는 보드에 불러온 주문이 아니에요.</Empty>
+          </li>
+        )}
+        {history && (
+          <li>
+            <button
+              type="button"
+              onClick={() => onOpenHistory(history.id)}
+              className="nb-press flex w-full items-center gap-2 bg-nb-paper px-3 py-2 text-left text-sm"
+            >
+              <span className="font-mono font-bold">이력 #{history.id}</span>
+              {history.fromStatus && <StatusBadge status={history.fromStatus} />}
+              <span aria-label="에서">→</span>
+              <StatusBadge status={history.toStatus} />
+              <span className="ml-auto font-mono text-xs text-nb-ink/60">{fullTime(history.createdAt)}</span>
+            </button>
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+export function EntryDetail({
+  entry,
+  tx,
+  onOpenTransaction,
+}: {
+  entry: LedgerEntry;
+  tx: LedgerTransaction | undefined;
+  onOpenTransaction: (id: number) => void;
+}) {
+  return (
+    <div>
+      <Rows>
+        <Row label="entry_id" mono>
+          {entry.entryId}
+        </Row>
+        <Row label="transaction_id" mono>
+          #{entry.transactionId}
+        </Row>
+        <Row label="account">{entry.accountName}</Row>
+        <Row label="direction">
+          <DirectionBadge direction={entry.direction} />
+        </Row>
+        <Row label="amount" mono>
+          {won(entry.amount)}
+        </Row>
+        <Row label="created_at" mono>
+          {fullTime(entry.createdAt)}
+        </Row>
+      </Rows>
+      <SectionTitle>원장 거래</SectionTitle>
+      {tx ? (
+        <ul>
+          <TransactionLine tx={tx} onOpen={() => onOpenTransaction(tx.transactionId)} />
+        </ul>
+      ) : (
+        <Empty>원장 거래 #{entry.transactionId} 를 찾을 수 없어요.</Empty>
+      )}
     </div>
   );
 }
@@ -231,12 +463,18 @@ export function HistoryDetail({
   order,
   emailOf,
   onOpenOrder,
+  transactions,
+  onOpenTransaction,
 }: {
   history: OrderHistory;
   order: Order | undefined;
   emailOf: (id: number) => string;
   onOpenOrder: (no: number) => void;
+  transactions: LedgerTransaction[];
+  onOpenTransaction: (id: number) => void;
 }) {
+  // event_id 가 order_history:{이 이력 id} 인 거래 (지금은 카드 결제완료만 기록된다)
+  const ledger = transactions.filter((t) => idOf(t.eventId, "order_history") === history.id);
   return (
     <div>
       <Rows>
@@ -274,6 +512,16 @@ export function HistoryDetail({
         </ul>
       ) : (
         <Empty>주문 #{history.orderNo} 은 보드에 불러온 범위 밖이에요.</Empty>
+      )}
+      {ledger.length > 0 && (
+        <>
+          <SectionTitle>원장 ({ledger.length})</SectionTitle>
+          <ul className="flex flex-col gap-2">
+            {ledger.map((t) => (
+              <TransactionLine key={t.transactionId} tx={t} onOpen={() => onOpenTransaction(t.transactionId)} />
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

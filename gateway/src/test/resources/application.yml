@@ -1,5 +1,5 @@
 # 테스트 전용 설정. Config Server·Consul·Bus 를 끄고 config-repo/gateway-service.yml 과 같은 라우트·필터를 둔다.
-# member-service·order-service 인스턴스 주소는 MemberServiceStub(MockWebServer)이 DynamicPropertyRegistrar 로 등록한다.
+# member-service·order-service·ledger-service 인스턴스 주소는 MemberServiceStub(MockWebServer)이 DynamicPropertyRegistrar 로 등록한다.
 spring:
   application:
     name: gateway-service
@@ -43,6 +43,10 @@ spring:
               uri: lb://order-service
               predicates:
                 - Path=/api/v1/orders/**, /api/v1/admin/orders/**
+            - id: ledger-service-route
+              uri: lb://ledger-service
+              predicates:
+                - Path=/api/v1/ledger/**
 
 management:
   tracing:

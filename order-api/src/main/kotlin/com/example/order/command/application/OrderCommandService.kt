@@ -15,6 +15,7 @@ import com.example.order.common.exception.OrderNotFoundException
 import com.example.order.common.exception.SelfOrderNotAllowedException
 import com.example.order.common.exception.SellerNotFoundException
 import org.slf4j.LoggerFactory
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronization
@@ -31,6 +32,7 @@ class OrderCommandService(
     private val memberClient: MemberClient,
     private val transactionTemplate: TransactionTemplate,
     private val orderMetrics: OrderMetrics,
+    private val eventPublisher: ApplicationEventPublisher,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -63,9 +65,15 @@ class OrderCommandService(
 
         val from = order.changeStatus(to, actor)
         orderRepository.flush() // 버전 충돌을 커밋 전에 드러낸다
-        orderHistoryRepository.save(
+        val history = orderHistoryRepository.save(
             OrderHistory(orderNo = orderNo, fromStatus = from, toStatus = to, changedBy = memberId, reason = reason),
         )
+        if (to == OrderStatus.PAID) {
+            // 커밋 뒤 LedgerPostingListener 가 받는다 (신용카드면 원장 기록)
+            eventPublisher.publishEvent(
+                OrderPaidEvent(orderNo, history.id!!, order.payMethod, order.totalAmount, history.createdAt!!),
+            )
+        }
 
         afterCommit { orderMetrics.statusChanged(to) }
         log.info("order status changed: no={}, {} -> {}, by={}", orderNo, from, to, memberId)

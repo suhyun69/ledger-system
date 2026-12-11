@@ -5,6 +5,7 @@ import com.example.order.client.member.MemberNotFoundException
 import com.example.order.client.member.MemberResponse
 import com.example.order.command.application.OrderCommandService
 import com.example.order.command.application.OrderMetrics
+import com.example.order.command.application.OrderPaidEvent
 import com.example.order.command.domain.Order
 import com.example.order.command.domain.OrderHistory
 import com.example.order.command.domain.OrderHistoryRepository
@@ -26,8 +27,10 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.test.util.ReflectionTestUtils
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.LocalDateTime
 import java.util.Optional
 
 class OrderCommandServiceTest : FunSpec({
@@ -36,12 +39,14 @@ class OrderCommandServiceTest : FunSpec({
     val historyRepository = mockk<OrderHistoryRepository>(relaxed = true)
     val memberClient = mockk<MemberClient>()
     val metrics = mockk<OrderMetrics>(relaxed = true)
+    val eventPublisher = mockk<ApplicationEventPublisher>(relaxed = true)
     val service = OrderCommandService(
         orderRepository = orderRepository,
         orderHistoryRepository = historyRepository,
         memberClient = memberClient,
         transactionTemplate = TransactionTemplate(mockk(relaxed = true)),
         orderMetrics = metrics,
+        eventPublisher = eventPublisher,
     )
 
     fun order(no: Long = 10, buyerId: Long = 1, sellerId: Long = 2, status: OrderStatus = OrderStatus.CREATED): Order =
@@ -98,11 +103,16 @@ class OrderCommandServiceTest : FunSpec({
     }
 
     context("상태 변경") {
-        test("구매자가 결제하면 상태가 바뀌고 이력(CREATED → PAID)을 남긴다") {
+        test("구매자가 결제하면 상태가 바뀌고 이력(CREATED → PAID)을 남기고, 결제완료 이벤트를 발행한다") {
             val order = order()
             every { orderRepository.findById(10) } returns Optional.of(order)
             val history = slot<OrderHistory>()
-            every { historyRepository.save(capture(history)) } answers { history.captured }
+            every { historyRepository.save(capture(history)) } answers {
+                history.captured.also {
+                    ReflectionTestUtils.setField(it, "id", 55L)
+                    ReflectionTestUtils.setField(it, "createdAt", LocalDateTime.of(2026, 12, 11, 10, 0))
+                }
+            }
 
             val response = service.changeStatus(orderNo = 10, memberId = 1, to = OrderStatus.PAID, reason = "카드 결제")
 
@@ -112,6 +122,18 @@ class OrderCommandServiceTest : FunSpec({
             history.captured.toStatus shouldBe OrderStatus.PAID
             history.captured.changedBy shouldBe 1
             history.captured.reason shouldBe "카드 결제"
+            verify(exactly = 1) {
+                eventPublisher.publishEvent(
+                    OrderPaidEvent(10, 55, PayMethod.CARD, 10_000, LocalDateTime.of(2026, 12, 11, 10, 0)),
+                )
+            }
+        }
+
+        test("결제완료가 아닌 상태 변경은 결제완료 이벤트를 발행하지 않는다") {
+            every { orderRepository.findById(10) } returns Optional.of(order(status = OrderStatus.PAID))
+            every { historyRepository.save(any()) } answers { firstArg() }
+            service.changeStatus(10, memberId = 2, to = OrderStatus.PREPARING, reason = null)
+            verify(exactly = 0) { eventPublisher.publishEvent(any<Any>()) }
         }
 
         test("주문 당사자가 아니면 403") {

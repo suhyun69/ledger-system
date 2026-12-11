@@ -23,6 +23,10 @@ spring:
             connect-timeout: 300
             read-timeout: 1000
             logger-level: basic
+          ledger-service:
+            connect-timeout: 300
+            read-timeout: 1000
+            logger-level: basic
     circuitbreaker:
       resilience4j:
         disable-time-limiter: true   # 기본 1s 가 재시도 전체 시간보다 짧아 재시도 도중에 끊긴다. 시간 제한은 Feign 타임아웃이 맡는다.
@@ -35,6 +39,14 @@ mybatis:
 
 # 최악 지연 = 3 × (0.3s + 1.0s) + 대기(100ms + 150ms) ≈ 4.15s. gateway response-timeout(5s)보다 짧게 유지한다.
 member-client:
+  retry:
+    period: 100ms
+    max-period: 200ms
+    max-attempts: 3
+
+# 결제완료(카드) 이력 커밋 뒤 동기 호출. 최악 지연은 member-client 와 같은 ≈ 4.15s. 서킷이 열리면 바로 실패한다.
+# 실패해도 주문 상태 변경은 성공으로 응답한다 (order.ledger.post{result=failure} 로 확인 후 재전송).
+ledger-client:
   retry:
     period: 100ms
     max-period: 200ms
@@ -55,6 +67,16 @@ resilience4j:
         automatic-transition-from-open-to-half-open-enabled: true
         ignore-exceptions:
           - com.example.order.client.member.MemberNotFoundException   # 404 는 장애가 아님
+      ledger-service:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        slow-call-duration-threshold: 2s
+        slow-call-rate-threshold: 80
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
 
 management:
   health:

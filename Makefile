@@ -1,7 +1,7 @@
 COMPOSE := docker compose
 OBS     := $(COMPOSE) --profile observability
 
-.PHONY: up up-obs down clean logs ps db db-order refresh wait
+.PHONY: up up-obs down clean logs ps db db-order db-ledger refresh wait
 
 ## 기본 프로파일 기동 후 헬스 체크 대기
 up:
@@ -32,6 +32,9 @@ db:
 
 db-order:
 	$(COMPOSE) exec order-db psql -U order -d order
+
+db-ledger:
+	$(COMPOSE) exec ledger-db psql -U ledger -d ledger
 
 ## make refresh            → 전체 서비스 갱신
 ## make refresh s=member-service → 해당 서비스만
@@ -66,6 +69,8 @@ wait:
 	$(call wait_up,config-service,http://localhost:8888/actuator/health)
 	$(call wait_up,member-api,http://localhost:8081/actuator/health)
 	$(call wait_up,order-api,http://localhost:8082/actuator/health)
+	$(call wait_up,ledger-api,http://localhost:8083/actuator/health)
 	$(call wait_up,gateway,http://localhost:8080/actuator/health)
 	$(call wait_passing,member-service,member-api)
 	$(call wait_passing,order-service,order-api)
+	$(call wait_passing,ledger-service,ledger-api)

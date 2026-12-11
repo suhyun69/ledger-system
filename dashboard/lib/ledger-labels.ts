@@ -1,0 +1,22 @@
+import type { Direction, LedgerTransaction } from "./types";
+
+export const EVENT_TYPE_LABEL: Record<string, string> = {
+  CREDIT_CARD_PAYMENT_COMPLETED: "카드 결제완료",
+};
+
+export const DIRECTION_LABEL: Record<Direction, string> = { DEBIT: "차변", CREDIT: "대변" };
+
+export function eventLabel(eventType: string): string {
+  return EVENT_TYPE_LABEL[eventType] ?? eventType;
+}
+
+/** 거래 금액 = 차변 합 (= 대변 합) */
+export function amountOf(tx: LedgerTransaction): number {
+  return tx.entries.filter((e) => e.direction === "DEBIT").reduce((sum, e) => sum + e.amount, 0);
+}
+
+/** "order:8" → 8, "order_history:19" → 19 (형식이 다르면 null) */
+export function idOf(value: string, prefix: "order" | "order_history"): number | null {
+  const m = new RegExp(`^${prefix}:(\\d+)$`).exec(value);
+  return m ? Number(m[1]) : null;
+}

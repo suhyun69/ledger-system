@@ -83,6 +83,14 @@ class GatewayRoutingTest(
         val forwarded = stub.requestsTo("POST", "/api/v1/orders").single()
         forwarded.headers.values(MEMBER_ID_HEADER) shouldBe listOf("7")
     }
+
+    test("원장 API 는 ledger-service 로 전달된다") {
+        stub.respond("GET", "/api/v1/ledger/accounts") { json(200, "[]") }
+
+        client.get().uri("/api/v1/ledger/accounts").exchange().expectStatus().isOk
+
+        stub.requestsTo("GET", "/api/v1/ledger/accounts") shouldHaveSize 1
+    }
 }) {
     companion object {
         const val MEMBER_ID_HEADER = "X-Member-Id"

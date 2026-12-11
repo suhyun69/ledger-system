@@ -1,6 +1,6 @@
 # dashboard
 
-`member`, `orders`, `order_histories` 칸과 `ledger` 집계 열을 칸반 보드로 보여주는 로컬 개발용 Next.js 대시보드입니다. 스타일은 네오브루탈리즘입니다.
+`member`, `orders`, `order_histories`, `ledger_transactions`, `ledger_entries` 칸을 칸반 보드로 보여주는 로컬 개발용 Next.js 대시보드입니다. 스타일은 네오브루탈리즘입니다.
 
 ```bash
 # 루트에서 백엔드 스택 먼저
@@ -10,16 +10,18 @@ npm run dev   # http://localhost:3001
 ```
 
 - 데이터는 Next.js 서버(Server Component, Server Action)가 gateway(`GATEWAY_URL`, 기본 `http://localhost:8080`)를 호출해서 가져옵니다. 브라우저는 gateway 를 직접 부르지 않습니다.
-- 인증이 없습니다. 조회는 `/api/v1/admin/members`, `/api/v1/admin/orders`, `/api/v1/admin/orders/histories` 를 그대로 읽고, 쓰기는 회원 id 를 `X-Member-Id` 헤더로 보냅니다.
+- 인증이 없습니다. 조회는 `/api/v1/admin/members`, `/api/v1/admin/orders`, `/api/v1/admin/orders/histories`, `/api/v1/ledger/transactions` 를 그대로 읽고, 쓰기는 회원 id 를 `X-Member-Id` 헤더로 보냅니다.
 - 추가 (칸 이름 옆 `+`)
   - member: 이메일만으로 `POST /api/v1/members/join`
   - orders: 고른 구매자 id 를 `X-Member-Id` 로 `POST /api/v1/orders`. 수수료(10%)와 저장 금액을 미리 보여줍니다.
   - order_histories: 주문 상태 변경 `POST /api/v1/orders/{no}/status`. 고른 전이에 맞는 주체(구매자/판매자) id 를 `X-Member-Id` 로 보냅니다.
 - 구매자/판매자 규칙은 order-api 가 판단합니다. 화면의 전이 규칙(`lib/order-rules.ts`)은 선택지를 거르고 주체를 고르는 용도입니다.
 - 각 칸은 최근 100건까지 표시합니다.
-- `ledger` 열은 카드 대신 집계 표 4개(2x2)입니다: 상태별 주문, 결제수단별, 판매자 정산, 일자별 수수료 수익.
-  불러온 주문으로 화면에서 계산하며(`lib/ledger.ts`), 취소·반품완료 주문은 정산·수수료에서 뺍니다.
-  넓은 화면(2xl, 1536px 이상)에서는 order_histories 오른쪽, 그보다 좁으면 보드 아래에 놓입니다.
+- `ledger_transactions`, `ledger_entries` 칸은 읽기 전용(`자동`)입니다. 카드 주문을 결제완료하면 ledger-api 가 기록합니다.
+  분개는 거래 응답에 들어 있어 따로 부르지 않고 펼쳐서 보여주므로, 분개 칸은 불러온 최근 거래 100건의 분개입니다.
+  ledger-api 를 부를 수 없으면 두 칸에만 오류를 보여주고 나머지 칸은 그대로입니다.
+- 원장 거래 상세는 분개 표(차변·대변 합계)와 근거 주문·결제완료 이력을, 주문 상세는 맨 아래 `분개` 표에 그 주문의 모든 분개를 보여줍니다. 표의 분개·원장 거래 번호를 누르면 해당 모달로 이동합니다.
+- 넓은 화면(2xl, 1536px 이상)에서는 5칸이 한 줄, 그보다 좁으면 3칸 + 2칸입니다.
 
 | 경로 | 내용 |
 |---|---|

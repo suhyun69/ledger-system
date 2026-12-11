@@ -1,0 +1,36 @@
+# 테스트 전용 설정. Config Server·Consul·Bus 를 끄고 config-repo/ledger-service.yml 과 같은 구조의 값을 둔다.
+# DataSource 는 Testcontainers(@ServiceConnection).
+spring:
+  application:
+    name: ledger-service
+  cloud:
+    config:
+      enabled: false
+    consul:
+      enabled: false
+    bus:
+      enabled: false
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+mybatis:
+  mapper-locations: classpath:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+management:
+  tracing:
+    export:
+      enabled: false
+  logging:
+    export:
+      enabled: false
+  otlp:
+    metrics:
+      export:
+        enabled: false

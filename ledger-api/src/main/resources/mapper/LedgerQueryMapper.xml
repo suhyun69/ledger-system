@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.ledger.query.mapper.LedgerQueryMapper">
+
+    <!-- _long = 원시 long (MyBatis 별칭 "long" 은 java.lang.Long). Kotlin non-null Long 은 원시 long 으로 컴파일된다. -->
+    <resultMap id="transactionRow" type="com.example.ledger.query.dto.TransactionRow">
+        <constructor>
+            <idArg column="transaction_id" javaType="_long" name="transactionId"/>
+            <arg column="event_type" javaType="string" name="eventType"/>
+            <arg column="event_id" javaType="string" name="eventId"/>
+            <arg column="reference_id" javaType="string" name="referenceId"/>
+            <arg column="effective_at" javaType="java.time.OffsetDateTime" name="effectiveAt"/>
+            <arg column="recorded_at" javaType="java.time.OffsetDateTime" name="recordedAt"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="entryView" type="com.example.ledger.query.dto.EntryView">
+        <constructor>
+            <idArg column="entry_id" javaType="_long" name="entryId"/>
+            <arg column="transaction_id" javaType="_long" name="transactionId"/>
+            <arg column="account_id" javaType="_long" name="accountId"/>
+            <arg column="account_code" javaType="string" name="accountCode"/>
+            <arg column="account_name" javaType="string" name="accountName"/>
+            <arg column="direction" javaType="com.example.ledger.command.domain.Direction" name="direction"/>
+            <arg column="amount" javaType="_long" name="amount"/>
+            <arg column="created_at" javaType="java.time.OffsetDateTime" name="createdAt"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="accountBalanceView" type="com.example.ledger.query.dto.AccountBalanceView">
+        <constructor>
+            <idArg column="account_id" javaType="_long" name="accountId"/>
+            <arg column="account_code" javaType="string" name="accountCode"/>
+            <arg column="account_name" javaType="string" name="accountName"/>
+            <arg column="account_type" javaType="string" name="accountType"/>
+            <arg column="normal_balance" javaType="com.example.ledger.command.domain.Direction" name="normalBalance"/>
+            <arg column="currency" javaType="string" name="currency"/>
+            <arg column="debit_total" javaType="_long" name="debitTotal"/>
+            <arg column="credit_total" javaType="_long" name="creditTotal"/>
+            <arg column="balance" javaType="_long" name="balance"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="transactionColumns">
+        transaction_id, event_type, event_id, reference_id, effective_at, recorded_at
+    </sql>
+
+    <select id="findTransaction" resultMap="transactionRow">
+        SELECT <include refid="transactionColumns"/>
+        FROM ledger_transactions
+        WHERE transaction_id = #{transactionId}
+    </select>
+
+    <select id="findTransactions" resultMap="transactionRow">
+        SELECT <include refid="transactionColumns"/>
+        FROM ledger_transactions
+        <where>
+            <if test="referenceId != null">reference_id = #{referenceId}</if>
+        </where>
+        ORDER BY transaction_id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countTransactions" resultType="_long">
+        SELECT COUNT(*)
+        FROM ledger_transactions
+        <where>
+            <if test="referenceId != null">reference_id = #{referenceId}</if>
+        </where>
+    </select>
+
+    <select id="findEntries" resultMap="entryView">
+        SELECT e.entry_id, e.transaction_id, e.account_id, a.account_code, a.account_name, e.direction, e.amount, e.created_at
+        FROM ledger_entries e
+        JOIN ledger_accounts a ON a.account_id = e.account_id
+        WHERE e.transaction_id IN
+        <foreach collection="transactionIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY e.transaction_id, e.entry_id
+    </select>
+
+    <select id="findAccountBalances" resultMap="accountBalanceView">
+        SELECT a.account_id, a.account_code, a.account_name, a.account_type, a.normal_balance, a.currency,
+               COALESCE(SUM(e.amount) FILTER (WHERE e.direction = 'DEBIT'), 0)  AS debit_total,
+               COALESCE(SUM(e.amount) FILTER (WHERE e.direction = 'CREDIT'), 0) AS credit_total,
+               CASE a.normal_balance
+                   WHEN 'DEBIT'  THEN COALESCE(SUM(CASE e.direction WHEN 'DEBIT' THEN e.amount ELSE -e.amount END), 0)
+                   ELSE               COALESCE(SUM(CASE e.direction WHEN 'CREDIT' THEN e.amount ELSE -e.amount END), 0)
+               END AS balance
+        FROM ledger_accounts a
+        LEFT JOIN ledger_entries e ON e.account_id = a.account_id
+        GROUP BY a.account_id
+        ORDER BY a.account_code
+    </select>
+</mapper>
