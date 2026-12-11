@@ -216,10 +216,29 @@ class LedgerApiIntegrationTest(
         }
     }
 
-    test("2100 은 주문결제보관금, 4100 판매수수료 수익(REVENUE) 이 있다") {
+    test("계좌이체 결제완료 → 1120 차변 / 2100 대변, 휴대폰 결제완료 → 1130 차변 / 2100 대변") {
+        post(body("order_history:bt", eventType = "BANK_TRANSFER_PAYMENT_COMPLETED", amount = 7_000)).andExpect {
+            status { isCreated() }
+            jsonPath("$.entries[0].accountCode") { value("1120") }
+            jsonPath("$.entries[0].direction") { value("DEBIT") }
+            jsonPath("$.entries[1].accountCode") { value("2100") }
+            jsonPath("$.entries[1].amount") { value(7_000) }
+        }
+        post(body("order_history:mo", eventType = "MOBILE_PAYMENT_COMPLETED", amount = 3_000)).andExpect {
+            status { isCreated() }
+            jsonPath("$.entries[0].accountCode") { value("1130") }
+            jsonPath("$.entries[1].accountCode") { value("2100") }
+        }
+    }
+
+    test("시스템 계정: 1100·1111·1120·1130·1140 자산, 2100 주문결제보관금, 4100 판매수수료 수익") {
         jdbcTemplate.queryForList("SELECT account_code, account_name, account_type FROM ledger_accounts WHERE owner_type IS NULL ORDER BY account_code")
             .map { "${it["account_code"]} ${it["account_name"]} ${it["account_type"]}" } shouldBe listOf(
+            "1100 보통예금 ASSET",
             "1111 카드 매출채권 ASSET",
+            "1120 계좌이체 미수금 ASSET",
+            "1130 휴대폰 결제 미수금 ASSET",
+            "1140 선불충전금 관리 자산 ASSET",
             "2100 주문결제보관금 LIABILITY",
             "4100 판매수수료 수익 REVENUE",
         )

@@ -175,6 +175,11 @@ class OrderApiIntegrationTest(
             content = """{"sellerId":$seller,"payMethod":"BITCOIN","totalAmount":1000}"""
         }.andExpect { status { isBadRequest() } }
         mockMvc.post("/api/v1/orders") {
+            header(MEMBER_ID_HEADER, buyer)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"sellerId":$seller,"payMethod":"VIRTUAL_ACCOUNT","totalAmount":1000}""" // 삭제된 결제수단
+        }.andExpect { status { isBadRequest() } }
+        mockMvc.post("/api/v1/orders") {
             contentType = MediaType.APPLICATION_JSON
             content = """{"sellerId":$seller,"payMethod":"CARD","totalAmount":1000}"""
         }.andExpect {
@@ -228,7 +233,16 @@ class OrderApiIntegrationTest(
         }
     }
 
-    context("신용카드 결제완료 → ledger-api 원장 기록") {
+    fun orderPaidWith(payMethod: String): Long {
+        val body = mockMvc.post("/api/v1/orders") {
+            header(MEMBER_ID_HEADER, buyer)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"sellerId":$seller,"payMethod":"$payMethod","totalAmount":10000}"""
+        }.andReturn().response.contentAsString
+        return jsonMapper.readTree(body)["orderNo"].asLong()
+    }
+
+    context("결제완료·구매확정 → ledger-api 원장 기록") {
         test("카드 주문이 PAID 가 되면 결제완료 이력 id·주문 번호·결제 총액으로 한 번 요청한다") {
             val orderNo = createdOrderNo()
             change(orderNo, buyer, "PAID").andExpect { status { isOk() } }
@@ -267,14 +281,21 @@ class OrderApiIntegrationTest(
             confirmed["sellerId"].asLong() shouldBe seller
         }
 
-        test("카드가 아닌 결제수단, PAID 가 아닌 상태 변경은 요청하지 않는다") {
-            val body = mockMvc.post("/api/v1/orders") {
-                header(MEMBER_ID_HEADER, buyer)
-                contentType = MediaType.APPLICATION_JSON
-                content = """{"sellerId":$seller,"payMethod":"BANK_TRANSFER","totalAmount":10000}"""
-            }.andReturn().response.contentAsString
-            val transferOrder = jsonMapper.readTree(body)["orderNo"].asLong()
+        test("계좌이체는 BANK_TRANSFER_PAYMENT_COMPLETED, 휴대폰은 MOBILE_PAYMENT_COMPLETED 로 요청한다") {
+            val transferOrder = orderPaidWith("BANK_TRANSFER")
             change(transferOrder, buyer, "PAID").andExpect { status { isOk() } }
+            val mobileOrder = orderPaidWith("MOBILE")
+            change(mobileOrder, buyer, "PAID").andExpect { status { isOk() } }
+
+            val sent = stub.ledgerRequests().map { jsonMapper.readTree(it) }
+            sent.map { it["eventType"].asString() to it["referenceId"].asString() } shouldBe listOf(
+                "BANK_TRANSFER_PAYMENT_COMPLETED" to "order:$transferOrder",
+                "MOBILE_PAYMENT_COMPLETED" to "order:$mobileOrder",
+            )
+        }
+
+        test("원장 대상이 아닌 결제수단(포인트), PAID 가 아닌 상태 변경은 요청하지 않는다") {
+            change(orderPaidWith("POINT"), buyer, "PAID").andExpect { status { isOk() } }
 
             val cardOrder = createdOrderNo()
             change(cardOrder, buyer, "CANCELLED").andExpect { status { isOk() } }

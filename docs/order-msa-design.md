@@ -286,7 +286,7 @@ CREATED ─→ PAID ─→ PREPARING ─→ SHIPPING ─→ DELIVERED ─→ CON
 - 요청한 회원이 주문의 `buyer_id`/`seller_id` 어느 쪽인지로 `OrderActor` 를 정합니다. 둘 다 아니면 403.
 - 표에 없는 전이는 `InvalidOrderStatusTransitionException` (409), 주체가 맞지 않으면 `OrderAccessDeniedException` (403).
 
-`PayMethod`: `CARD`, `BANK_TRANSFER`, `VIRTUAL_ACCOUNT`, `MOBILE`, `POINT`.
+`PayMethod`: `CARD`, `BANK_TRANSFER`, `MOBILE`, `POINT`.
 
 ### 4.6 도메인 (JPA)
 

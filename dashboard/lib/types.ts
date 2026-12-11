@@ -7,7 +7,7 @@ export type Member = {
   updatedAt: string;
 };
 
-export type PayMethod = "CARD" | "BANK_TRANSFER" | "VIRTUAL_ACCOUNT" | "MOBILE" | "POINT";
+export type PayMethod = "CARD" | "BANK_TRANSFER" | "MOBILE" | "POINT";
 
 export type OrderStatus =
   | "CREATED"

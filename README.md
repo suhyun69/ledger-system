@@ -7,7 +7,7 @@
 Client ──→ gateway:8080 ──(라우팅만, 인증 없음)──┬─ lb://member-service ─→ member-api ──→ member-db
                 │                                ├─ lb://order-service ──→ order-api ───→ order-db
                 │                                │                            ├─ (판매자 확인: Feign + 재시도 + 서킷브레이커) → member-api
-                │                                │                            └─ (카드 결제완료·구매확정 원장 기록: Feign, 커밋 뒤) → ledger-api
+                │                                │                            └─ (결제완료·구매확정 원장 기록: Feign, 커밋 뒤)    → ledger-api
                 │                                └─ lb://ledger-service ─→ ledger-api ──→ ledger-db
                 └──── config-service:8888 (config-repo/) ← 모든 서비스가 설정을 받음
                          └─ Kafka(springCloudBus) 로 설정 갱신 방송
@@ -138,12 +138,15 @@ curl -s 'localhost:8080/api/v1/admin/members?page=0&size=20'
 
 ### 원장
 
-- 카드(`CARD`) 주문이 결제완료(`PAID`)되면, 이력 커밋 뒤 order-api 가 ledger-api 에 원장 기록을 요청합니다.
-  - `event_type=CREDIT_CARD_PAYMENT_COMPLETED`, `event_id=order_history:{이력 id}`, `reference_id=order:{주문 번호}`, `effective_at`=결제완료 이력 시각, `amount`=결제 총액(`totalAmount`)
-  - 분개: `1111 카드 매출채권` 차변 / `2100 주문결제보관금` 대변, 같은 금액. 거래 1건과 분개 2건은 하나의 트랜잭션입니다.
-- 카드 주문이 구매확정(`CONFIRMED`)되면 `PURCHASE_CONFIRMED` 를 기록합니다 (`event_id=order_history:{구매확정 이력 id}`).
+- 카드·계좌이체·휴대폰 주문이 결제완료(`PAID`)되면, 이력 커밋 뒤 order-api 가 ledger-api 에 원장 기록을 요청합니다.
+  - `event_type` 은 결제수단별로 `CREDIT_CARD_PAYMENT_COMPLETED`(카드), `BANK_TRANSFER_PAYMENT_COMPLETED`(계좌이체), `MOBILE_PAYMENT_COMPLETED`(휴대폰)
+  - `event_id=order_history:{이력 id}`, `reference_id=order:{주문 번호}`, `effective_at`=결제완료 이력 시각, `amount`=결제 총액(`totalAmount`)
+  - 분개: 결제수단별 미수금 차변 / `2100 주문결제보관금` 대변, 같은 금액. 거래 1건과 분개 2건은 하나의 트랜잭션입니다.
+    차변 계정은 카드 `1111 카드 매출채권`, 계좌이체 `1120 계좌이체 미수금`, 휴대폰 `1130 휴대폰 결제 미수금` 입니다.
+  - 계정 `1100 보통예금`, `1140 선불충전금 관리 자산` 도 있지만 아직 쓰는 이벤트는 없습니다.
+- 위 결제수단의 주문이 구매확정(`CONFIRMED`)되면 `PURCHASE_CONFIRMED` 를 기록합니다 (`event_id=order_history:{구매확정 이력 id}`).
   - 분개: `2100 주문결제보관금` 차변 결제 총액 / 판매자의 `판매자 예치금` 대변 총액 - 수수료 / `4100 판매수수료 수익` 대변 수수료
-  - 카드가 아닌 주문은 결제완료 분개가 없으므로 구매확정 분개도 남기지 않습니다.
+  - 포인트 주문은 결제완료 분개가 없으므로 구매확정 분개도 남기지 않습니다.
 - 회원이 가입하면 member-api 가 ledger-api 에 회원 계정(판매자 예치금, 부채)을 만듭니다. `account_code` 는 10000 부터 순번이고 `owner_type=MEMBER`, `owner_id=회원 id` 로 잇습니다.
   가입 때 실패했거나 기능 추가 전 회원이면 구매확정 때 ledger-api 가 만듭니다. 계정 생성이 실패해도 가입은 `201` 입니다.
 - `(event_type, event_id)` 가 유니크라 같은 이벤트를 다시 보내도 한 번만 기록됩니다(재시도·재전송 안전).

@@ -19,6 +19,17 @@ class LedgerEventTypeTest : FunSpec({
         )
     }
 
+    test("계좌이체 결제완료 1120, 휴대폰 결제완료 1130 차변 / 2100 대변") {
+        LedgerEventType.BANK_TRANSFER_PAYMENT_COMPLETED.postings(PostingInput(7_000)) shouldBe listOf(
+            Posting(AccountRef.System("1120"), Direction.DEBIT, 7_000),
+            Posting(AccountRef.System("2100"), Direction.CREDIT, 7_000),
+        )
+        LedgerEventType.MOBILE_PAYMENT_COMPLETED.postings(PostingInput(3_000)) shouldBe listOf(
+            Posting(AccountRef.System("1130"), Direction.DEBIT, 3_000),
+            Posting(AccountRef.System("2100"), Direction.CREDIT, 3_000),
+        )
+    }
+
     test("구매확정: 2100 차변 총액 / 판매자 예치금 대변 총액-수수료, 4100 대변 수수료") {
         LedgerEventType.PURCHASE_CONFIRMED.postings(PostingInput(10_000, fee = 1_000, sellerId = 3)) shouldBe listOf(
             Posting(AccountRef.System("2100"), Direction.DEBIT, 10_000),

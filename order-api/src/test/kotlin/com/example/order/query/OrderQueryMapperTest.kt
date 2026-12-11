@@ -32,14 +32,14 @@ class OrderQueryMapperTest(
         orderRepository.saveAndFlush(Order.create(buyerId, sellerId, payMethod, total))
 
     test("enum, LocalDateTime, amount/fee/totalAmount 가 매핑된다") {
-        val no = save(buyerId = 101, sellerId = 201, total = 10_005, payMethod = PayMethod.VIRTUAL_ACCOUNT).no!!
+        val no = save(buyerId = 101, sellerId = 201, total = 10_005, payMethod = PayMethod.MOBILE).no!!
 
         val view = mapper.findByNo(no).shouldNotBeNull()
 
         view.no shouldBe no
         view.buyerId shouldBe 101
         view.sellerId shouldBe 201
-        view.payMethod shouldBe PayMethod.VIRTUAL_ACCOUNT
+        view.payMethod shouldBe PayMethod.MOBILE
         view.amount shouldBe 9_005
         view.fee shouldBe 1_000
         view.totalAmount shouldBe 10_005

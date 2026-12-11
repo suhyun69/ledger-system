@@ -26,11 +26,19 @@ enum class LedgerEventType {
     /** 신용카드 결제완료: 카드 매출채권(1111) 차변 / 주문결제보관금(2100) 대변, 결제 총액 */
     CREDIT_CARD_PAYMENT_COMPLETED {
         override fun validate(input: PostingInput): String? = null
+        override fun postings(input: PostingInput) = paymentCompleted(CARD_RECEIVABLE, input.amount)
+    },
 
-        override fun postings(input: PostingInput) = listOf(
-            Posting(AccountRef.System(CARD_RECEIVABLE), Direction.DEBIT, input.amount),
-            Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.CREDIT, input.amount),
-        )
+    /** 계좌이체 결제완료: 계좌이체 미수금(1120) 차변 / 주문결제보관금(2100) 대변, 결제 총액 */
+    BANK_TRANSFER_PAYMENT_COMPLETED {
+        override fun validate(input: PostingInput): String? = null
+        override fun postings(input: PostingInput) = paymentCompleted(BANK_TRANSFER_RECEIVABLE, input.amount)
+    },
+
+    /** 휴대폰 결제완료: 휴대폰 결제 미수금(1130) 차변 / 주문결제보관금(2100) 대변, 결제 총액 */
+    MOBILE_PAYMENT_COMPLETED {
+        override fun validate(input: PostingInput): String? = null
+        override fun postings(input: PostingInput) = paymentCompleted(MOBILE_RECEIVABLE, input.amount)
     },
 
     /**
@@ -62,8 +70,16 @@ enum class LedgerEventType {
 
     companion object {
         const val CARD_RECEIVABLE = "1111"
+        const val BANK_TRANSFER_RECEIVABLE = "1120"
+        const val MOBILE_RECEIVABLE = "1130"
         const val ORDER_PAYMENT_HOLDING = "2100"
         const val FEE_REVENUE = "4100"
+
+        /** 결제완료: 결제수단별 미수금 차변 / 주문결제보관금 대변, 결제 총액 */
+        private fun paymentCompleted(receivable: String, amount: Long) = listOf(
+            Posting(AccountRef.System(receivable), Direction.DEBIT, amount),
+            Posting(AccountRef.System(ORDER_PAYMENT_HOLDING), Direction.CREDIT, amount),
+        )
 
         fun from(value: String): LedgerEventType? = entries.firstOrNull { it.name == value }
     }

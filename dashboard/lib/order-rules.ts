@@ -34,7 +34,6 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
 export const PAY_METHOD_LABEL: Record<PayMethod, string> = {
   CARD: "카드",
   BANK_TRANSFER: "계좌이체",
-  VIRTUAL_ACCOUNT: "가상계좌",
   MOBILE: "휴대폰",
   POINT: "포인트",
 };

@@ -3,12 +3,12 @@
 복식부기 원장 서비스. 다른 서비스의 업무 이벤트(예: 신용카드 결제완료)를 받아 **거래(ledger_transactions) 1건 + 분개(ledger_entries) 여러 건**을 하나의 트랜잭션으로 기록한다.
 member-api, order-api 와 같은 구조다 (Spring MVC, CQRS: 쓰기 JPA / 읽기 MyBatis, PostgreSQL + Flyway, Config Server, Consul, 관측성).
 
-## 1. 흐름: 신용카드 결제완료
+## 1. 흐름: 결제완료 (카드·계좌이체·휴대폰)
 
 ```
 구매자 ─ POST /api/v1/orders/{no}/status {"status":"PAID"} ─→ order-api
-  order-api  [트랜잭션] orders.status=PAID, order_histories INSERT (id=19), OrderPaidEvent 발행
-             [커밋 뒤, 같은 스레드] LedgerPostingListener: payMethod == CARD 일 때만
+  order-api  [트랜잭션] orders.status=PAID, order_histories INSERT (id=19), OrderLedgerEvent 발행
+             [커밋 뒤, 같은 스레드] LedgerPostingListener: payMethod 가 CARD·BANK_TRANSFER·MOBILE 일 때만
                POST lb://ledger-service/api/v1/ledger/transactions
                {"eventType":"CREDIT_CARD_PAYMENT_COMPLETED","eventId":"order_history:19",
                 "referenceId":"order:8","effectiveAt":<이력 created_at>,"amount":<totalAmount>}
@@ -19,12 +19,20 @@ member-api, order-api 와 같은 구조다 (Spring MVC, CQRS: 쓰기 JPA / 읽�
 
 | 필드 | 값 |
 |---|---|
-| event_type | `CREDIT_CARD_PAYMENT_COMPLETED` |
+| event_type | 카드 `CREDIT_CARD_PAYMENT_COMPLETED`, 계좌이체 `BANK_TRANSFER_PAYMENT_COMPLETED`, 휴대폰 `MOBILE_PAYMENT_COMPLETED` |
 | event_id | `order_history:{order_histories.id}` (결제완료 이력) |
 | reference_id | `order:{orders.no}` |
 | effective_at | 결제완료 이력 INSERT 시각 (`order_histories.created_at`) |
 | recorded_at | ledger 가 기록한 시각, DB `NOW()` |
-| amount | 결제 총액 `totalAmount` (= `orders.amount + fee`, 구매자가 카드로 낸 금액) |
+| amount | 결제 총액 `totalAmount` (= `orders.amount + fee`, 구매자가 낸 금액) |
+
+| 결제수단 | 차변 | 대변 |
+|---|---|---|
+| CARD | `1111 카드 매출채권` | `2100 주문결제보관금` |
+| BANK_TRANSFER | `1120 계좌이체 미수금` | `2100 주문결제보관금` |
+| MOBILE | `1130 휴대폰 결제 미수금` | `2100 주문결제보관금` |
+
+포인트는 아직 원장에 기록하지 않는다 (결제완료·구매확정 모두).
 
 계정과 차변·대변은 **ledger 가 정한다** (`LedgerEventType` 의 분개 규칙). 호출하는 서비스는 이벤트와 금액만 보낸다.
 새 이벤트를 추가할 때는 `LedgerEventType` 에 규칙을 하나 더하면 되고, 모든 규칙은 차변 합 = 대변 합이어야 한다(기록 전에 검사).
@@ -42,7 +50,7 @@ POST /api/v1/members/join ─→ member-api [트랜잭션] member INSERT, Member
 - 가입 때 실패했거나 이 기능 전에 가입한 회원은 구매확정 때 ledger-api 가 판매자 계정을 만든다.
   분개 트랜잭션에 앞서 자기 트랜잭션에서 만든다 (동시에 만들다 유니크에 걸려도 분개까지 실패하지 않게).
 
-## 1-3. 흐름: 구매확정 (카드 주문)
+## 1-3. 흐름: 구매확정 (카드·계좌이체·휴대폰 주문)
 
 order-api 가 CONFIRMED 이력 커밋 뒤 `PURCHASE_CONFIRMED` 를 보낸다: `event_id=order_history:{구매확정 이력 id}`, `reference_id=order:{no}`, `amount=totalAmount`, `fee`, `sellerId`.
 
@@ -53,12 +61,13 @@ order-api 가 CONFIRMED 이력 커밋 뒤 `PURCHASE_CONFIRMED` 를 보낸다: `e
 ```
 
 - `sellerId`, `fee` 가 없거나 `fee` 가 0 미만·총액 이상이면 `400`.
-- 카드 주문만 보낸다. 다른 결제수단은 결제완료 분개가 없어 구매확정 분개를 남기면 주문결제보관금이 음수가 된다.
+- 결제완료 분개가 있는 결제수단(카드·계좌이체·휴대폰)만 보낸다. 없는 결제수단에 구매확정 분개를 남기면 주문결제보관금이 음수가 된다.
 
-## 2. 스키마 (`V1__create_ledger.sql`, `V2__member_accounts_and_purchase_confirm.sql`)
+## 2. 스키마 (`V1__create_ledger.sql`, `V2__member_accounts_and_purchase_confirm.sql`, `V3__payment_method_accounts.sql`)
 
 - V2: `ledger_accounts.owner_type`, `owner_id` 추가 (둘 다 있거나 둘 다 없음, 쌍으로 유니크), 시퀀스 `member_account_code_seq START 10000`,
   2100 이름을 `주문결제보관금` 으로, `4100 판매수수료 수익 (REVENUE, CREDIT)` 추가.
+- V3: 자산 계정 `1100 보통예금`, `1120 계좌이체 미수금`, `1130 휴대폰 결제 미수금`, `1140 선불충전금 관리 자산` (모두 ASSET, DEBIT). 1100·1140 은 아직 쓰는 이벤트가 없다.
 
 - `ledger_accounts`: 계정과목. `account_code` 유니크, `account_type`(ASSET/LIABILITY/REVENUE/EXPENSE/EQUITY), `normal_balance`(DEBIT/CREDIT), `currency`(기본 KRW).
   마이그레이션에서 `1111 카드 매출채권(ASSET, DEBIT)`, `2100 주문결제보관금(LIABILITY, CREDIT)` 을 넣는다. 분개 규칙은 `account_code` 로 계정을 찾는다.

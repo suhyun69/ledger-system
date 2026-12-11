@@ -2,6 +2,8 @@ import type { Direction, LedgerTransaction } from "./types";
 
 export const EVENT_TYPE_LABEL: Record<string, string> = {
   CREDIT_CARD_PAYMENT_COMPLETED: "카드 결제완료",
+  BANK_TRANSFER_PAYMENT_COMPLETED: "계좌이체 결제완료",
+  MOBILE_PAYMENT_COMPLETED: "휴대폰 결제완료",
   PURCHASE_CONFIRMED: "구매확정",
 };
 
